@@ -131,10 +131,63 @@ static void SDL_Clay_RenderArc(Clay_SDL3RendererData *rendererData, const SDL_FP
     }
 }
 
+#define SDL_CLAY_TEXT_CACHE_SWEEP_INTERVAL 256
+
+TTF_Font *SDL_Clay_GetFont(Clay_SDL3RendererData *rendererData, u32 font, u32 size) {
+    Clay_SDL3FontKey key = { .font = font, .size = size };
+    TTF_Font **cached = sp_ht_getp(rendererData->fontCache, key);
+    if (cached) {
+        return *cached;
+    }
+
+    TTF_Font *variant = TTF_CopyFont(rendererData->fonts[font]);
+    TTF_SetFontSize(variant, (float)size);
+    sp_ht_insert(rendererData->fontCache, key, variant);
+    return variant;
+}
+
+static TTF_Text *SDL_Clay_GetText(Clay_SDL3RendererData *rendererData, Clay_TextRenderData *config) {
+    sp_str_t interned = sp_intern_get_or_insert_str(rendererData->intern,
+        sp_str(config->stringContents.chars, (u32)config->stringContents.length));
+    Clay_SDL3TextKey key = { .data = interned.data, .font = config->fontId, .size = config->fontSize };
+
+    Clay_SDL3CachedText *cached = sp_ht_getp(rendererData->textCache, key);
+    if (!cached) {
+        TTF_Font *font = SDL_Clay_GetFont(rendererData, config->fontId, config->fontSize);
+        TTF_Text *text = TTF_CreateText(rendererData->textEngine, font, interned.data, interned.len);
+        sp_ht_insert(rendererData->textCache, key, ((Clay_SDL3CachedText) { .text = text }));
+        cached = sp_ht_getp(rendererData->textCache, key);
+    }
+
+    cached->generation = rendererData->generation;
+    return cached->text;
+}
+
+static void SDL_Clay_SweepTextCache(Clay_SDL3RendererData *rendererData) {
+    rendererData->generation++;
+    if (rendererData->generation % SDL_CLAY_TEXT_CACHE_SWEEP_INTERVAL) {
+        return;
+    }
+
+    sp_mem_arena_marker_t scratch = sp_mem_begin_scratch();
+    sp_da(Clay_SDL3TextKey) stale = sp_da_new(sp_mem_get_scratch(), Clay_SDL3TextKey);
+    sp_ht_for_kv(rendererData->textCache, it) {
+        if (rendererData->generation - it.val->generation > SDL_CLAY_TEXT_CACHE_SWEEP_INTERVAL) {
+            TTF_DestroyText(it.val->text);
+            sp_da_push(stale, *it.key);
+        }
+    }
+    sp_da_for(stale, it) {
+        sp_ht_erase(rendererData->textCache, stale[it]);
+    }
+    sp_mem_end_scratch(scratch);
+}
+
 SDL_Rect currentClippingRectangle;
 
 void SDL_Clay_RenderClayCommands(Clay_SDL3RendererData *rendererData, Clay_RenderCommandArray *rcommands)
 {
+    SDL_Clay_SweepTextCache(rendererData);
     for (size_t i = 0; i < rcommands->length; i++) {
         Clay_RenderCommand *rcmd = Clay_RenderCommandArray_Get(rcommands, i);
         const Clay_BoundingBox bounding_box = rcmd->boundingBox;
@@ -153,12 +206,9 @@ void SDL_Clay_RenderClayCommands(Clay_SDL3RendererData *rendererData, Clay_Rende
             } break;
             case CLAY_RENDER_COMMAND_TYPE_TEXT: {
                 Clay_TextRenderData *config = &rcmd->renderData.text;
-                TTF_Font *font = rendererData->fonts[config->fontId];
-                TTF_SetFontSize(font, config->fontSize);
-                TTF_Text *text = TTF_CreateText(rendererData->textEngine, font, config->stringContents.chars, config->stringContents.length);
+                TTF_Text *text = SDL_Clay_GetText(rendererData, config);
                 TTF_SetTextColor(text, config->textColor.r, config->textColor.g, config->textColor.b, config->textColor.a);
                 TTF_DrawRendererText(text, rect.x, rect.y);
-                TTF_DestroyText(text);
             } break;
             case CLAY_RENDER_COMMAND_TYPE_BORDER: {
                 Clay_BorderRenderData *config = &rcmd->renderData.border;

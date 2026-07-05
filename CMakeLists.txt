@@ -16,5 +16,9 @@ set(STORE       ${CMAKE_SOURCE_DIR}/.build/store/${TRIPLE})
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${STORE}/bin)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${STORE}/lib)
 
+find_library(TREE_SITTER_LIB tree-sitter REQUIRED)
+find_library(TREE_SITTER_C_LIB tree-sitter-c REQUIRED)
+
 include(${CMAKE_SOURCE_DIR}/cmake/libs.cmake)
 add_subdirectory(src)
+add_subdirectory(test)

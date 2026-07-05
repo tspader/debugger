@@ -7,7 +7,7 @@ WORK  := $(BUILD)/work/$(TRIPLE)
 STORE := $(BUILD)/store/$(TRIPLE)
 BIN   := $(STORE)/bin/dbg
 
-.PHONY: all build configure fetch run clean
+.PHONY: all build configure fetch run test clean
 all: build
 	@ln -sfn $(STORE) $(ROOT)/build
 	@echo "build -> $(STORE)"
@@ -23,6 +23,9 @@ fetch:
 
 run: all
 	@$(ROOT)/build/bin/dbg
+
+test: build
+	@$(STORE)/bin/test_hl
 
 clean:
 	rm -rf $(BUILD) $(ROOT)/build

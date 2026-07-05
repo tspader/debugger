@@ -3,6 +3,8 @@ add_executable(dbg
   model.c
   ui.c
   render_clay_sdl3.c
+  hl.c
+  intern/intern.c
 )
 
 target_include_directories(dbg PRIVATE
@@ -14,5 +16,7 @@ target_include_directories(dbg PRIVATE
 target_link_libraries(dbg PRIVATE
   SDL3::SDL3-static
   SDL3_ttf::SDL3_ttf-static
+  ${TREE_SITTER_LIB}
+  ${TREE_SITTER_C_LIB}
   m
 )

@@ -23,11 +23,10 @@ typedef struct {
 } app_t;
 
 static Clay_Dimensions app_measure_text(Clay_StringSlice text, Clay_TextElementConfig* config, void* user_data) {
-  TTF_Font** fonts = (TTF_Font**)user_data;
-  TTF_Font* font = fonts[config->fontId];
+  Clay_SDL3RendererData* renderer = (Clay_SDL3RendererData*)user_data;
+  TTF_Font* font = SDL_Clay_GetFont(renderer, config->fontId, config->fontSize);
   s32 width = 0;
   s32 height = 0;
-  TTF_SetFontSize(font, config->fontSize);
   TTF_GetStringSize(font, text.chars, text.length, &width, &height);
   return (Clay_Dimensions) { (f32)width, (f32)height };
 }
@@ -42,7 +41,11 @@ s32 run(s32 num_args, const c8** args) {
 
   app_t* app = sp_alloc_type(mem, app_t);
   app->mem = mem;
-  dbg_init(&app->dbg, mem);
+  sp_intern_t* intern = sp_intern_new(mem);
+  dbg_init(&app->dbg, mem, intern);
+  app->renderer.intern = intern;
+  sp_ht_init(mem, app->renderer.fontCache);
+  sp_ht_init(mem, app->renderer.textCache);
 
   if (!SDL_Init(SDL_INIT_VIDEO)) {
     sp_log_err("SDL_Init: {}", sp_fmt_cstr(SDL_GetError()));
@@ -85,7 +88,7 @@ s32 run(s32 num_args, const c8** args) {
   s32 height = 0;
   SDL_GetWindowSize(app->window, &width, &height);
   Clay_Initialize(arena, (Clay_Dimensions) { (f32)width, (f32)height }, (Clay_ErrorHandler) { app_clay_error });
-  Clay_SetMeasureTextFunction(app_measure_text, app->renderer.fonts);
+  Clay_SetMeasureTextFunction(app_measure_text, &app->renderer);
 
   u64 prev = SDL_GetTicks();
   bool quit = false;

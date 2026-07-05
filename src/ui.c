@@ -24,6 +24,18 @@ static const Clay_Color ui_color_line        = { 255, 235, 120, 24 };
 static const Clay_Color ui_color_hover       = { 42, 45, 46, 255 };
 static const Clay_Color ui_color_transparent = { 0, 0, 0, 0 };
 
+static const Clay_Color ui_token_colors [HL_TOKEN_COUNT] = {
+  [HL_TOKEN_NONE]     = { 212, 212, 212, 255 },
+  [HL_TOKEN_KEYWORD]  = { 86, 156, 214, 255 },
+  [HL_TOKEN_TYPE]     = { 78, 201, 176, 255 },
+  [HL_TOKEN_FUNCTION] = { 220, 220, 170, 255 },
+  [HL_TOKEN_STRING]   = { 206, 145, 120, 255 },
+  [HL_TOKEN_NUMBER]   = { 181, 206, 168, 255 },
+  [HL_TOKEN_COMMENT]  = { 106, 153, 85, 255 },
+  [HL_TOKEN_PREPROC]  = { 197, 134, 192, 255 },
+  [HL_TOKEN_CONSTANT] = { 79, 193, 255, 255 },
+};
+
 #define UI_SIDEBAR_WIDTH 520
 #define UI_TAB_HEIGHT    34
 #define UI_LINE_HEIGHT   20
@@ -137,7 +149,7 @@ static void ui_tab_bar(dbg_t* dbg) {
   }
 }
 
-static void ui_source_line(dbg_t* dbg, sp_str_t text, u32 line) {
+static void ui_source_line(dbg_t* dbg, hl_line_t* source_line, u32 line) {
   dbg_breakpoint_t* bp = dbg_find_breakpoint(dbg, dbg->active_file, line);
   bool current = dbg->active_file == dbg->current_file && line == dbg->current_line;
 
@@ -197,18 +209,28 @@ static void ui_source_line(dbg_t* dbg, sp_str_t text, u32 line) {
       }
     }
 
-    if (!sp_str_empty(text)) {
-      CLAY_TEXT(ui_str(text), CLAY_TEXT_CONFIG({
+    sp_da_for(source_line->spans, it) {
+      hl_span_t* span = &source_line->spans[it];
+      CLAY_TEXT(ui_str(span->text), CLAY_TEXT_CONFIG({
         .fontId = UI_FONT_CODE,
         .fontSize = 14,
-        .textColor = ui_color_code,
+        .textColor = ui_token_colors[span->token],
         .wrapMode = CLAY_TEXT_WRAP_NONE,
       }));
     }
   }
 }
 
+static void ui_spacer(u32 height) {
+  if (!height) return;
+  CLAY_AUTO_ID({
+    .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED((f32)height) } },
+  });
+}
+
 static void ui_source(dbg_t* dbg) {
+  Clay_ElementData source_data = Clay_GetElementData(CLAY_ID("Source"));
+
   CLAY(CLAY_ID("Source"), {
     .layout = {
       .layoutDirection = CLAY_TOP_TO_BOTTOM,
@@ -219,9 +241,22 @@ static void ui_source(dbg_t* dbg) {
     .clip = { .horizontal = true, .vertical = true, .childOffset = Clay_GetScrollOffset() },
   }) {
     dbg_file_t* file = dbg_active_file(dbg);
-    sp_da_for(file->lines, it) {
-      ui_source_line(dbg, file->lines[it], (u32)it + 1);
+    u32 num_lines = (u32)sp_da_size(file->hl.lines);
+
+    hl_range_t range = hl_visible((hl_viewport_t) {
+      .scroll = -Clay_GetScrollOffset().y,
+      .height = source_data.boundingBox.height,
+      .line_height = UI_LINE_HEIGHT,
+      .padding = 6,
+      .num_lines = num_lines,
+      .overscan = 4,
+    });
+
+    ui_spacer(range.first * UI_LINE_HEIGHT);
+    sp_for_range(it, range.first, range.first + range.count) {
+      ui_source_line(dbg, &file->hl.lines[it], it + 1);
     }
+    ui_spacer((num_lines - (range.first + range.count)) * UI_LINE_HEIGHT);
   }
 }
 

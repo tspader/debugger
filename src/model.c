@@ -92,9 +92,11 @@ static const c8* dbg_source_main =
 "SP_MAIN(run)\n";
 
 static void dbg_add_file(dbg_t* dbg, sp_str_t name, const c8* source) {
+  sp_str_t text = sp_cstr_as_str(source);
   dbg_file_t file = {
     .name = name,
-    .lines = sp_str_split_c8(dbg->mem, sp_cstr_as_str(source), '\n'),
+    .text = text,
+    .hl = hl_highlight(&dbg->hl, dbg->mem, text),
   };
   sp_da_push(dbg->files, file);
 }
@@ -108,8 +110,10 @@ static void dbg_add_watch(dbg_t* dbg, sp_str_t name, sp_str_t type, sp_str_t val
   sp_da_push(dbg->watches, watch);
 }
 
-void dbg_init(dbg_t* dbg, sp_mem_t mem) {
+void dbg_init(dbg_t* dbg, sp_mem_t mem, sp_intern_t* intern) {
   dbg->mem = mem;
+  dbg->intern = intern;
+  hl_init(&dbg->hl, mem, intern);
   dbg->files = sp_da_new(mem, dbg_file_t);
   dbg->watches = sp_da_new(mem, dbg_watch_t);
   dbg->breakpoints = sp_da_new(mem, dbg_breakpoint_t);
