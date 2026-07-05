@@ -146,6 +146,8 @@ static void ui_handle_hit(Clay_ElementId id, Clay_PointerData pointer, void* use
       dbg_apply(ui_dbg, (act_t) { .kind = ACT_WATCH_TOGGLE, .watch = { .index = index } });
     } break;
   }
+
+  proj_sync(ui_dbg);
 }
 
 static void ui_panel_header(Clay_String title) {
@@ -598,6 +600,8 @@ static void ui_pick_preview(dbg_t* dbg) {
           source = dbg_preview_path(dbg, entry->label);
         } break;
         case DBG_PICK_BINARY: {
+        } break;
+        case DBG_PICK_PROJECT: {
         } break;
       }
     }

@@ -9,6 +9,7 @@ static const in_binding_t in_bindings [] = {
   { "ff", ACT_PICK_PATHS },
   { "fb", ACT_PICK_FILES },
   { "fo", ACT_PICK_BINARIES },
+  { "fp", ACT_PICK_PROJECTS },
   { "fd", ACT_FILE_CLOSE },
 };
 

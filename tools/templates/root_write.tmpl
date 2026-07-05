@@ -1,0 +1,6 @@
+sp_str_t {{ .root_name }}_write(sp_mem_t mem, const {{ .root_name }}_t* in) {
+  sp_io_dyn_mem_writer_t sink;
+  sp_io_dyn_mem_writer_init(mem, &sink);
+  {{ .root_name }}_write_json(in, &sink.base);
+  return sp_io_dyn_mem_writer_as_str(&sink);
+}

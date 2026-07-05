@@ -1,0 +1,39 @@
+{
+  "properties": {
+    "projects": { "elements": { "ref": "project" } }
+  },
+  "definitions": {
+    "file": {
+      "properties": {
+        "path": { "type": "string" }
+      },
+      "optionalProperties": {
+        "line": { "type": "uint32" },
+        "col": { "type": "uint32" },
+        "scroll": { "type": "uint32" },
+        "active": { "type": "boolean" }
+      }
+    },
+    "breakpoint": {
+      "properties": {
+        "path": { "type": "string" },
+        "line": { "type": "uint32" }
+      },
+      "optionalProperties": {
+        "enabled": { "type": "boolean" },
+        "condition": { "type": "string" }
+      }
+    },
+    "project": {
+      "properties": {
+        "binary": { "type": "string" }
+      },
+      "optionalProperties": {
+        "args": { "type": "string" },
+        "files": { "elements": { "ref": "file" } },
+        "breakpoints": { "elements": { "ref": "breakpoint" } },
+        "watches": { "elements": { "type": "string" } }
+      }
+    }
+  }
+}

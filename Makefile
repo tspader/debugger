@@ -7,7 +7,7 @@ WORK  := $(BUILD)/work/$(TRIPLE)
 STORE := $(BUILD)/store/$(TRIPLE)
 BIN   := $(STORE)/bin/dbg
 
-.PHONY: all build configure fetch run test clean
+.PHONY: all build configure fetch run test gen clean
 all: build
 	@ln -sfn $(STORE) $(ROOT)/build
 	@echo "build -> $(STORE)"
@@ -28,7 +28,12 @@ test: build
 	@$(STORE)/bin/test_hl
 	@$(STORE)/bin/test_input
 	@$(STORE)/bin/test_pick
+	@$(STORE)/bin/test_state
+	@$(STORE)/bin/test_project
 	@$(STORE)/bin/test_dbg
+
+gen: build
+	@$(STORE)/bin/codegen $(ROOT)/src/schema/state.jtd.json $(ROOT)/tools/templates $(ROOT)/src/gen
 
 clean:
 	rm -rf $(BUILD) $(ROOT)/build

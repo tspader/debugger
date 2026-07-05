@@ -43,11 +43,29 @@ target_include_directories(test_pick PRIVATE
 
 target_link_libraries(test_pick PRIVATE m)
 
+add_executable(test_state
+  ${SRC_DIR}/gen/state.gen.c
+  state/main.c
+)
+
+target_include_directories(test_state PRIVATE
+  ${SRC_DIR}
+  ${SOURCE_ROOT}/sp
+  ${SOURCE_ROOT}/sp/test/tools
+)
+
+target_link_libraries(test_state PRIVATE
+  ${YYJSON_LIB}
+  m
+)
+
 add_executable(dbg_fixture fixture/fixture.c)
 target_compile_options(dbg_fixture PRIVATE -g -O0)
 
 add_executable(test_dbg
   ${SRC_DIR}/model.c
+  ${SRC_DIR}/project.c
+  ${SRC_DIR}/gen/state.gen.c
   ${SRC_DIR}/input.c
   ${SRC_DIR}/pick.c
   ${SRC_DIR}/script.c
@@ -75,6 +93,36 @@ target_link_libraries(test_dbg PRIVATE
   ${TREE_SITTER_LIB}
   ${TREE_SITTER_C_LIB}
   ${LLDB_LIB}
+  ${YYJSON_LIB}
+  vmlib
+  m
+)
+
+add_executable(test_project
+  ${SRC_DIR}/model.c
+  ${SRC_DIR}/project.c
+  ${SRC_DIR}/gen/state.gen.c
+  ${SRC_DIR}/input.c
+  ${SRC_DIR}/pick.c
+  ${SRC_DIR}/script.c
+  ${SRC_DIR}/hl.c
+  ${SRC_DIR}/bk.cpp
+  ${SRC_DIR}/viz.c
+  ${SRC_DIR}/intern/intern.c
+  project/main.c
+)
+
+target_include_directories(test_project PRIVATE
+  ${SRC_DIR}
+  ${SOURCE_ROOT}/sp
+  ${SOURCE_ROOT}/sp/test/tools
+)
+
+target_link_libraries(test_project PRIVATE
+  ${TREE_SITTER_LIB}
+  ${TREE_SITTER_C_LIB}
+  ${LLDB_LIB}
+  ${YYJSON_LIB}
   vmlib
   m
 )

@@ -1,0 +1,10 @@
+bool {{ .root_name }}_read(sp_mem_t mem, sp_str_t json, {{ .root_name }}_t* out) {
+  yyjson_doc* doc = yyjson_read(json.data, json.len, 0);
+  if (!doc) {
+    return false;
+  }
+  {{ .root_name }}_read_json(yyjson_doc_get_root(doc), out, mem);
+  yyjson_doc_free(doc);
+  return true;
+}
+

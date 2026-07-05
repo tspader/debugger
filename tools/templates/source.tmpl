@@ -1,0 +1,48 @@
+#include "{{ .root_name }}.gen.h"
+#include "yyjson.h"
+
+static sp_str_t {{ .root_name }}_json_read_str(yyjson_val* obj, const c8* key, sp_mem_t mem) {
+  yyjson_val* v = yyjson_obj_get(obj, key);
+  const c8* s = yyjson_get_str(v);
+  if (!s) {
+    return sp_str_lit("");
+  }
+  return sp_str_from_cstr_n(mem, s, (u32)yyjson_get_len(v));
+}
+
+static void {{ .root_name }}_json_str(sp_io_writer_t* out, sp_str_t value) {
+  static const c8 hex[] = "0123456789abcdef";
+  sp_io_write_c8(out, '"');
+  sp_for(it, value.len) {
+    c8 c = value.data[it];
+    if (c == '"' || c == '\\') {
+      sp_io_write_c8(out, '\\');
+      sp_io_write_c8(out, c);
+    } else if ((u8)c < 0x20) {
+      sp_io_write_str(out, sp_str_lit("\\u00"), SP_NULLPTR);
+      sp_io_write_c8(out, hex[((u8)c >> 4) & 0xf]);
+      sp_io_write_c8(out, hex[(u8)c & 0xf]);
+    } else {
+      sp_io_write_c8(out, c);
+    }
+  }
+  sp_io_write_c8(out, '"');
+}
+
+static void {{ .root_name }}_json_key(sp_io_writer_t* out, bool* first, sp_str_t key) {
+  if (!*first) {
+    sp_io_write_c8(out, ',');
+  }
+  *first = false;
+  {{ .root_name }}_json_str(out, key);
+  sp_io_write_c8(out, ':');
+}
+
+static void {{ .root_name }}_json_bool(sp_io_writer_t* out, bool value) {
+  sp_io_write_str(out, value ? sp_str_lit("true") : sp_str_lit("false"), SP_NULLPTR);
+}
+
+static void {{ .root_name }}_json_u32(sp_io_writer_t* out, u32 value) {
+  sp_fmt_write_s64(out, (s64)value);
+}
+

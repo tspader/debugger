@@ -1,6 +1,8 @@
 add_executable(dbg
   main.c
   model.c
+  project.c
+  gen/state.gen.c
   ui.c
   input.c
   pick.c
@@ -25,6 +27,7 @@ target_link_libraries(dbg PRIVATE
   ${TREE_SITTER_LIB}
   ${TREE_SITTER_C_LIB}
   ${LLDB_LIB}
+  ${YYJSON_LIB}
   vmlib
   m
 )

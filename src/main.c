@@ -128,6 +128,8 @@ s32 run(s32 num_args, const c8** args) {
     dbg_viz_load(&app->dbg, sp_fs_join_path(mem, sp_cstr_as_str(base_path), sp_str_lit("../viz")));
   }
 
+  proj_attach(&app->dbg, proj_default_path(mem));
+
   if (!SDL_CreateWindowAndRenderer("dbg", 1600, 1000, SDL_WINDOW_RESIZABLE, &app->window, &app->renderer.renderer)) {
     sp_log_err("SDL_CreateWindowAndRenderer: {}", sp_fmt_cstr(SDL_GetError()));
     return 1;

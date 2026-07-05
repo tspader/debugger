@@ -1,0 +1,6 @@
+static void {{ .name }}_read_json(yyjson_val* obj, {{ .type }}* out, sp_mem_t mem) {
+{{ for .fields }}
+{{ $read }}
+{{ end }}
+}
+

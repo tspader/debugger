@@ -41,7 +41,13 @@ typedef enum {
   DBG_PICK_FILE,
   DBG_PICK_PATH,
   DBG_PICK_BINARY,
+  DBG_PICK_PROJECT,
 } dbg_pick_kind_t;
+
+typedef struct {
+  sp_str_t path;
+  sp_hash_t hash;
+} dbg_proj_t;
 
 typedef struct {
   hl_source_t hl;
@@ -89,6 +95,8 @@ typedef struct {
   viz_t* viz;
   sp_da(sp_str_t) exprs;
   sp_str_ht(dbg_watch_mode_t) watch_modes;
+  dbg_proj_t proj;
+  sp_da(sp_str_t) projects;
 } dbg_t;
 
 void              dbg_init(dbg_t* dbg, sp_mem_t mem, sp_intern_t* intern);
@@ -112,5 +120,11 @@ u32               dbg_line_len(dbg_t* dbg, u32 line);
 u64               dbg_pick_data(dbg_pick_kind_t kind, u32 index);
 dbg_pick_kind_t   dbg_pick_kind(u64 data);
 u32               dbg_pick_index(u64 data);
+
+sp_str_t          proj_default_path(sp_mem_t mem);
+void              proj_attach(dbg_t* dbg, sp_str_t path);
+void              proj_restore(dbg_t* dbg);
+void              proj_sync(dbg_t* dbg);
+void              proj_list(dbg_t* dbg);
 
 #endif

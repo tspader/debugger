@@ -1,0 +1,6 @@
+typedef struct {
+{{ for .fields }}
+  {{ .type }} {{ .name }};
+{{ end }}
+} {{ .type }};
+

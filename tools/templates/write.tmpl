@@ -1,0 +1,10 @@
+static void {{ .name }}_write_json(const {{ .type }}* in, sp_io_writer_t* out) {
+  sp_io_write_c8(out, '{');
+  bool first = true;
+{{ for .fields }}
+  {{ .root_name }}_json_key(out, &first, sp_str_lit("{{ .key }}"));
+{{ $write }}
+{{ end }}
+  sp_io_write_c8(out, '}');
+}
+

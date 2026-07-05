@@ -125,6 +125,7 @@ void dbg_init(dbg_t* dbg, sp_mem_t mem, sp_intern_t* intern) {
   dbg->paths = sp_da_new(mem, sp_str_t);
   dbg->edit.text = sp_da_new(mem, c8);
   dbg->exprs = sp_da_new(mem, sp_str_t);
+  dbg->projects = sp_da_new(mem, sp_str_t);
   sp_str_ht_init(mem, dbg->watch_modes);
   sp_str_ht_init(mem, dbg->previews);
   dbg->binary = sp_str_lit("/home/spader/source/proto/build/bin/server");
@@ -446,6 +447,10 @@ void dbg_apply(dbg_t* dbg, act_t action) {
       pick_open(&dbg->pick);
       dbg_scan(dbg, true);
     } break;
+    case ACT_PICK_PROJECTS: {
+      pick_open(&dbg->pick);
+      proj_list(dbg);
+    } break;
     case ACT_PICK_NEXT: {
       pick_next(&dbg->pick);
     } break;
@@ -471,12 +476,19 @@ void dbg_apply(dbg_t* dbg, act_t action) {
         case DBG_PICK_BINARY: {
           dbg_set_binary(dbg, dbg_full_path(dbg, dbg->mem, dbg->paths[dbg_pick_index(entry->data)]));
         } break;
+        case DBG_PICK_PROJECT: {
+          dbg_set_binary(dbg, dbg->projects[dbg_pick_index(entry->data)]);
+        } break;
       }
       pick_close(&dbg->pick);
     } break;
     case ACT_PICK_CANCEL: {
       pick_close(&dbg->pick);
     } break;
+  }
+
+  if (action.kind != ACT_NONE) {
+    proj_sync(dbg);
   }
 }
 
@@ -540,9 +552,12 @@ void dbg_set_binary(dbg_t* dbg, sp_str_t path) {
   }
   sp_da_clear(dbg->breakpoints);
   sp_da_clear(dbg->watches);
+  sp_da_clear(dbg->exprs);
+  dbg->args = sp_zero_s(sp_str_t);
   dbg->current_line = 0;
   dbg->binary = path;
   dbg->loaded_binary = sp_zero_s(sp_str_t);
+  proj_restore(dbg);
 }
 
 u32 dbg_line_len(dbg_t* dbg, u32 line) {
@@ -748,6 +763,8 @@ static void dbg_on_stop(dbg_t* dbg) {
       bp->hit_count = bk_bp_hits(dbg->bk, bp->bk_id);
     }
   }
+
+  proj_sync(dbg);
 }
 
 void dbg_poll(dbg_t* dbg) {

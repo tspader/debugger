@@ -1,0 +1,5 @@
+{{ for .objects }}
+static void {{ .name }}_read_json(yyjson_val* obj, {{ .type }}* out, sp_mem_t mem);
+static void {{ .name }}_write_json(const {{ .type }}* in, sp_io_writer_t* out);
+{{ end }}
+
