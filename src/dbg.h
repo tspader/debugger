@@ -6,12 +6,20 @@
 #include "action.h"
 #include "pick.h"
 #include "bk.h"
+#include "viz.h"
 
 typedef struct {
   sp_str_t name;
   sp_str_t type;
   sp_str_t value;
 } dbg_watch_t;
+
+// How a watch row renders its value. Keyed by watch name so it survives
+// the rebuild-on-stop of the watch list.
+typedef enum {
+  DBG_WATCH_AUTO,
+  DBG_WATCH_RAW,
+} dbg_watch_mode_t;
 
 typedef struct {
   bool active;
@@ -45,8 +53,14 @@ typedef struct {
   u32 col;
 } dbg_cursor_t;
 
+typedef enum {
+  DBG_EDIT_ARGS,
+  DBG_EDIT_WATCH,
+} dbg_edit_target_t;
+
 typedef struct {
   bool open;
+  dbg_edit_target_t target;
   sp_da(c8) text;
 } dbg_edit_t;
 
@@ -72,6 +86,9 @@ typedef struct {
   sp_str_t loaded_binary;
   sp_str_t args;
   dbg_edit_t edit;
+  viz_t* viz;
+  sp_da(sp_str_t) exprs;
+  sp_str_ht(dbg_watch_mode_t) watch_modes;
 } dbg_t;
 
 void              dbg_init(dbg_t* dbg, sp_mem_t mem, sp_intern_t* intern);
@@ -86,6 +103,8 @@ void              dbg_open_file(dbg_t* dbg, u32 file);
 void              dbg_open_path(dbg_t* dbg, sp_str_t path);
 void              dbg_close_file(dbg_t* dbg, u32 file);
 void              dbg_set_binary(dbg_t* dbg, sp_str_t path);
+void              dbg_viz_load(dbg_t* dbg, sp_str_t dir);
+void              dbg_watch_expr_add(dbg_t* dbg, sp_str_t expr);
 void              dbg_scan(dbg_t* dbg, bool binaries);
 hl_source_t*      dbg_preview_path(dbg_t* dbg, sp_str_t path);
 sp_str_t          dbg_display_path(dbg_t* dbg, sp_str_t path);

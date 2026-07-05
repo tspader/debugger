@@ -13,6 +13,8 @@ typedef enum {
   ACT_CONTINUE,
   ACT_FILE_CLOSE,
   ACT_ARGS_EDIT,
+  ACT_WATCH_EDIT,
+  ACT_WATCH_TOGGLE,
   ACT_EDIT_TEXT,
   ACT_EDIT_BACKSPACE,
   ACT_EDIT_CONFIRM,
@@ -33,6 +35,7 @@ typedef struct {
   union {
     struct { s32 dx; s32 dy; } move;
     struct { s32 lines; } scroll;
+    struct { u32 index; } watch;
     c8 ch;
   };
 } act_t;

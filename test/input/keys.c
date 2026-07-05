@@ -85,12 +85,13 @@ UTEST_F(in, other_chars_ignored_in_normal) {
 
 UTEST_F(in, debug_keys) {
   run_in_test(&ur, (in_test_t) {
-    .keys = "brnc",
+    .keys = "brncw",
     .expect = {
       { .kind = ACT_BP_TOGGLE },
       { .kind = ACT_RUN },
       { .kind = ACT_NEXT },
       { .kind = ACT_CONTINUE },
+      { .kind = ACT_WATCH_EDIT },
     },
   });
 }

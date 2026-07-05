@@ -53,6 +53,7 @@ add_executable(test_dbg
   ${SRC_DIR}/script.c
   ${SRC_DIR}/hl.c
   ${SRC_DIR}/bk.cpp
+  ${SRC_DIR}/viz.c
   ${SRC_DIR}/intern/intern.c
   dbg.c
 )
@@ -60,8 +61,9 @@ add_executable(test_dbg
 target_compile_definitions(test_dbg PRIVATE
   DBG_TEST_FIXTURE_BIN="$<TARGET_FILE:dbg_fixture>"
   DBG_TEST_FIXTURE_SRC="${CMAKE_CURRENT_SOURCE_DIR}/fixture/fixture.c"
+  DBG_TEST_VIZ_DIR="${STORE}/viz"
 )
-add_dependencies(test_dbg dbg_fixture)
+add_dependencies(test_dbg dbg_fixture viz_modules)
 
 target_include_directories(test_dbg PRIVATE
   ${SRC_DIR}
@@ -73,5 +75,6 @@ target_link_libraries(test_dbg PRIVATE
   ${TREE_SITTER_LIB}
   ${TREE_SITTER_C_LIB}
   ${LLDB_LIB}
+  vmlib
   m
 )

@@ -119,6 +119,15 @@ s32 run(s32 num_args, const c8** args) {
     return 1;
   }
 
+  sp_str_t config_path = sp_fs_get_config_path(mem);
+  if (!sp_str_empty(config_path)) {
+    dbg_viz_load(&app->dbg, sp_fs_join_path(mem, config_path, sp_str_lit("debugger/visualizers")));
+  }
+  const c8* base_path = SDL_GetBasePath();
+  if (base_path) {
+    dbg_viz_load(&app->dbg, sp_fs_join_path(mem, sp_cstr_as_str(base_path), sp_str_lit("../viz")));
+  }
+
   if (!SDL_CreateWindowAndRenderer("dbg", 1600, 1000, SDL_WINDOW_RESIZABLE, &app->window, &app->renderer.renderer)) {
     sp_log_err("SDL_CreateWindowAndRenderer: {}", sp_fmt_cstr(SDL_GetError()));
     return 1;

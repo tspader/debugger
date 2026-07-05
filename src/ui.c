@@ -6,6 +6,8 @@ typedef enum {
   UI_HIT_GUTTER,
   UI_HIT_BP_TOGGLE,
   UI_HIT_ARGS,
+  UI_HIT_WATCH_ADD,
+  UI_HIT_WATCH_TOGGLE,
 } ui_hit_kind_t;
 
 static const struct {
@@ -137,6 +139,12 @@ static void ui_handle_hit(Clay_ElementId id, Clay_PointerData pointer, void* use
     case UI_HIT_ARGS: {
       dbg_apply(ui_dbg, (act_t) { .kind = ACT_ARGS_EDIT });
     } break;
+    case UI_HIT_WATCH_ADD: {
+      dbg_apply(ui_dbg, (act_t) { .kind = ACT_WATCH_EDIT });
+    } break;
+    case UI_HIT_WATCH_TOGGLE: {
+      dbg_apply(ui_dbg, (act_t) { .kind = ACT_WATCH_TOGGLE, .watch = { .index = index } });
+    } break;
   }
 }
 
@@ -217,6 +225,26 @@ static void ui_code_text(sp_str_t text, Clay_Color color) {
     .textColor = color,
     .wrapMode = CLAY_TEXT_WRAP_NONE,
   }));
+}
+
+static void ui_edit_inline(dbg_t* dbg, Clay_ElementId id) {
+  CLAY(id, {
+    .layout = {
+      .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0) },
+      .padding = { 10, 10, 0, 0 },
+      .childAlignment = { .y = CLAY_ALIGN_Y_CENTER },
+    },
+    .clip = { .horizontal = true },
+  }) {
+    sp_str_t text = { .data = dbg->edit.text, .len = (u32)sp_da_size(dbg->edit.text) };
+    if (!sp_str_empty(text)) {
+      ui_code_text(text, ui_theme.fg.strong);
+    }
+    CLAY_AUTO_ID({
+      .layout = { .sizing = { CLAY_SIZING_FIXED(8), CLAY_SIZING_FIXED(16) } },
+      .backgroundColor = ui_theme.edit.cursor_bg,
+    });
+  }
 }
 
 static void ui_cursor_block(sp_str_t ch) {
@@ -423,6 +451,7 @@ static void ui_watches(dbg_t* dbg) {
           .backgroundColor = Clay_Hovered() ? ui_theme.bg.hover : ui_theme.transparent,
           .border = { .color = ui_theme.border.subtle, .width = { .bottom = 1 } },
         }) {
+          Clay_OnHover(ui_handle_hit, ui_hit(UI_HIT_WATCH_TOGGLE, (u32)it));
           ui_cell(CLAY_SIZING_PERCENT(0.24f), watch->name, ui_theme.fg.primary, UI_FONT_UI);
           ui_cell(CLAY_SIZING_PERCENT(0.28f), watch->type, ui_theme.fg.muted, UI_FONT_CODE);
           ui_cell(CLAY_SIZING_GROW(0), watch->value, ui_theme.fg.code, UI_FONT_CODE);
@@ -433,8 +462,15 @@ static void ui_watches(dbg_t* dbg) {
         .layout = {
           .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(UI_ROW_HEIGHT) },
         },
+        .backgroundColor = Clay_Hovered() ? ui_theme.bg.hover : ui_theme.transparent,
       }) {
-        ui_cell(CLAY_SIZING_GROW(0), sp_str_lit("Add item to watch"), ui_theme.fg.muted, UI_FONT_UI);
+        Clay_OnHover(ui_handle_hit, ui_hit(UI_HIT_WATCH_ADD, 0));
+        if (dbg->edit.open && dbg->edit.target == DBG_EDIT_WATCH) {
+          ui_edit_inline(dbg, CLAY_ID("WatchAddEdit"));
+        }
+        else {
+          ui_cell(CLAY_SIZING_GROW(0), sp_str_lit("Add item to watch"), ui_theme.fg.muted, UI_FONT_UI);
+        }
       }
     }
   }
@@ -706,24 +742,8 @@ static void ui_session(dbg_t* dbg) {
     }) {
       Clay_OnHover(ui_handle_hit, ui_hit(UI_HIT_ARGS, 0));
       ui_cell(CLAY_SIZING_PERCENT(0.24f), sp_str_lit("Arguments"), ui_theme.fg.muted, UI_FONT_UI);
-      if (dbg->edit.open) {
-        CLAY(CLAY_ID("SessionArgsEdit"), {
-          .layout = {
-            .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0) },
-            .padding = { 10, 10, 0, 0 },
-            .childAlignment = { .y = CLAY_ALIGN_Y_CENTER },
-          },
-          .clip = { .horizontal = true },
-        }) {
-          sp_str_t text = { .data = dbg->edit.text, .len = (u32)sp_da_size(dbg->edit.text) };
-          if (!sp_str_empty(text)) {
-            ui_code_text(text, ui_theme.fg.strong);
-          }
-          CLAY_AUTO_ID({
-            .layout = { .sizing = { CLAY_SIZING_FIXED(8), CLAY_SIZING_FIXED(16) } },
-            .backgroundColor = ui_theme.edit.cursor_bg,
-          });
-        }
+      if (dbg->edit.open && dbg->edit.target == DBG_EDIT_ARGS) {
+        ui_edit_inline(dbg, CLAY_ID("SessionArgsEdit"));
       }
       else {
         ui_cell(CLAY_SIZING_GROW(0), dbg->args, ui_theme.fg.code, UI_FONT_CODE);

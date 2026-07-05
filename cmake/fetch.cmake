@@ -5,6 +5,7 @@ set(DEPS
   "clay|https://github.com/nicbarker/clay.git|76ec3632d80c145158136fd44db501448e7b17c4"
   "SDL|https://github.com/libsdl-org/SDL.git|1dcc6e21350198e893c75f14babae28a1b028913"
   "SDL_ttf|https://github.com/libsdl-org/SDL_ttf.git|a1ce3670aec736ecbf0936c43f2f0cc53aa61e5b"
+  "wamr|https://github.com/bytecodealliance/wasm-micro-runtime.git|e571797fbdf498d9ac4edb495205ea0f01370091"
 )
 
 if(NOT DEFINED SOURCE_DIR)

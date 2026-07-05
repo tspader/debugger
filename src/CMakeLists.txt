@@ -8,8 +8,10 @@ add_executable(dbg
   render_clay_sdl3.c
   hl.c
   bk.cpp
+  viz.c
   intern/intern.c
 )
+add_dependencies(dbg viz_modules)
 
 target_include_directories(dbg PRIVATE
   ${SRC_DIR}
@@ -23,5 +25,6 @@ target_link_libraries(dbg PRIVATE
   ${TREE_SITTER_LIB}
   ${TREE_SITTER_C_LIB}
   ${LLDB_LIB}
+  vmlib
   m
 )

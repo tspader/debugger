@@ -22,5 +22,7 @@ find_library(TREE_SITTER_C_LIB tree-sitter-c REQUIRED)
 find_library(LLDB_LIB lldb REQUIRED)
 
 include(${CMAKE_SOURCE_DIR}/cmake/libs.cmake)
+add_subdirectory(cmake/wamr)
+add_subdirectory(viz)
 add_subdirectory(src)
 add_subdirectory(test)

@@ -126,6 +126,9 @@ static act_t in_key_normal(in_t* in, in_key_t key) {
     case 'c': {
       act.kind = ACT_CONTINUE;
     } break;
+    case 'w': {
+      act.kind = ACT_WATCH_EDIT;
+    } break;
   }
   return act;
 }

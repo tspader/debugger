@@ -92,6 +92,8 @@ static const c8* dbg_source_main =
 "}\n"
 "SP_MAIN(run)\n";
 
+static void dbg_refresh_watches(dbg_t* dbg);
+
 static void dbg_add_file(dbg_t* dbg, sp_str_t name, const c8* source) {
   sp_str_t text = sp_cstr_as_str(source);
   dbg_file_t file = {
@@ -122,6 +124,8 @@ void dbg_init(dbg_t* dbg, sp_mem_t mem, sp_intern_t* intern) {
   pick_init(&dbg->pick, mem);
   dbg->paths = sp_da_new(mem, sp_str_t);
   dbg->edit.text = sp_da_new(mem, c8);
+  dbg->exprs = sp_da_new(mem, sp_str_t);
+  sp_str_ht_init(mem, dbg->watch_modes);
   sp_str_ht_init(mem, dbg->previews);
   dbg->binary = sp_str_lit("/home/spader/source/proto/build/bin/server");
   dbg->root = sp_fs_get_cwd(mem);
@@ -368,9 +372,29 @@ void dbg_apply(dbg_t* dbg, act_t action) {
     } break;
     case ACT_ARGS_EDIT: {
       dbg->edit.open = true;
+      dbg->edit.target = DBG_EDIT_ARGS;
       sp_da_clear(dbg->edit.text);
       sp_for(it, dbg->args.len) {
         sp_da_push(dbg->edit.text, dbg->args.data[it]);
+      }
+    } break;
+    case ACT_WATCH_EDIT: {
+      dbg->edit.open = true;
+      dbg->edit.target = DBG_EDIT_WATCH;
+      sp_da_clear(dbg->edit.text);
+    } break;
+    case ACT_WATCH_TOGGLE: {
+      if (action.watch.index >= sp_da_size(dbg->watches)) break;
+      sp_str_t name = dbg->watches[action.watch.index].name;
+      dbg_watch_mode_t* mode = sp_str_ht_get(dbg->watch_modes, name);
+      if (mode) {
+        *mode = (*mode == DBG_WATCH_RAW) ? DBG_WATCH_AUTO : DBG_WATCH_RAW;
+      }
+      else {
+        sp_str_ht_insert(dbg->watch_modes, name, DBG_WATCH_RAW);
+      }
+      if (dbg->bk && bk_state(dbg->bk) == BK_STATE_STOPPED) {
+        dbg_refresh_watches(dbg);
       }
     } break;
     case ACT_EDIT_TEXT: {
@@ -385,10 +409,20 @@ void dbg_apply(dbg_t* dbg, act_t action) {
     } break;
     case ACT_EDIT_CONFIRM: {
       if (!dbg->edit.open) break;
-      dbg->args = sp_str_copy(dbg->mem, (sp_str_t) {
+      sp_str_t text = {
         .data = dbg->edit.text,
         .len = (u32)sp_da_size(dbg->edit.text),
-      });
+      };
+      switch (dbg->edit.target) {
+        case DBG_EDIT_ARGS: {
+          dbg->args = sp_str_copy(dbg->mem, text);
+        } break;
+        case DBG_EDIT_WATCH: {
+          if (!sp_str_empty(text)) {
+            dbg_watch_expr_add(dbg, sp_str_copy(dbg->mem, text));
+          }
+        } break;
+      }
       dbg->edit.open = false;
     } break;
     case ACT_EDIT_CANCEL: {
@@ -621,6 +655,68 @@ void dbg_run(dbg_t* dbg) {
   sp_da_clear(dbg->watches);
 }
 
+void dbg_viz_load(dbg_t* dbg, sp_str_t dir) {
+  if (!dbg->viz) {
+    dbg->viz = viz_new(dbg->mem);
+    if (!dbg->viz) return;
+  }
+
+  sp_mem_arena_marker_t marker = sp_mem_begin_scratch();
+  sp_fs_for(sp_mem_get_scratch(), dir, it) {
+    if (it.entry.kind != SP_FS_KIND_FILE) continue;
+    if (!sp_str_equal_cstr(sp_fs_get_ext(it.entry.name), "wasm")) continue;
+    viz_load(dbg->viz, it.entry.path);
+  }
+  sp_mem_end_scratch(marker);
+}
+
+static bool dbg_watch_raw(dbg_t* dbg, sp_str_t name) {
+  dbg_watch_mode_t* mode = sp_str_ht_get(dbg->watch_modes, name);
+  return mode && *mode == DBG_WATCH_RAW;
+}
+
+static sp_str_t dbg_watch_value(dbg_t* dbg, sp_str_t name, bk_val_t val, const c8* type, const c8* fallback) {
+  if (!dbg_watch_raw(dbg, name)) {
+    sp_str_t summary = sp_zero;
+    if (viz_summarize(dbg->viz, dbg->bk, val, type, dbg->mem, &summary)) {
+      return summary;
+    }
+  }
+  return sp_str_copy(dbg->mem, sp_cstr_as_str(fallback));
+}
+
+static void dbg_refresh_watches(dbg_t* dbg) {
+  sp_da_clear(dbg->watches);
+
+  sp_for(it, bk_num_locals(dbg->bk)) {
+    bk_var_t var = bk_local(dbg->bk, it);
+    sp_str_t name = sp_str_copy(dbg->mem, sp_cstr_as_str(var.name));
+    sp_str_t type = sp_str_copy(dbg->mem, sp_cstr_as_str(var.type));
+    dbg_add_watch(dbg, name, type, dbg_watch_value(dbg, name, bk_local_val(dbg->bk, it), var.type, var.value));
+  }
+
+  sp_da_for(dbg->exprs, it) {
+    sp_mem_arena_marker_t marker = sp_mem_begin_scratch();
+    bk_val_t val = bk_eval(dbg->bk, sp_str_to_cstr(sp_mem_get_scratch(), dbg->exprs[it]));
+    sp_mem_end_scratch(marker);
+
+    if (!val) {
+      dbg_add_watch(dbg, dbg->exprs[it], sp_str_lit(""), sp_str_lit("<error>"));
+      continue;
+    }
+    bk_var_t var = bk_val_var(dbg->bk, val);
+    sp_str_t type = sp_str_copy(dbg->mem, sp_cstr_as_str(var.type));
+    dbg_add_watch(dbg, dbg->exprs[it], type, dbg_watch_value(dbg, dbg->exprs[it], val, var.type, var.value));
+  }
+}
+
+void dbg_watch_expr_add(dbg_t* dbg, sp_str_t expr) {
+  sp_da_push(dbg->exprs, expr);
+  if (dbg->bk && bk_state(dbg->bk) == BK_STATE_STOPPED) {
+    dbg_refresh_watches(dbg);
+  }
+}
+
 static void dbg_on_stop(dbg_t* dbg) {
   sp_str_t path = sp_cstr_as_str(bk_stop_file(dbg->bk));
   u32 line = bk_stop_line(dbg->bk);
@@ -644,14 +740,7 @@ static void dbg_on_stop(dbg_t* dbg) {
     dbg_follow_cursor(dbg);
   }
 
-  sp_da_clear(dbg->watches);
-  sp_for(it, bk_num_locals(dbg->bk)) {
-    bk_var_t var = bk_local(dbg->bk, it);
-    dbg_add_watch(dbg,
-      sp_str_copy(dbg->mem, sp_cstr_as_str(var.name)),
-      sp_str_copy(dbg->mem, sp_cstr_as_str(var.type)),
-      sp_str_copy(dbg->mem, sp_cstr_as_str(var.value)));
-  }
+  dbg_refresh_watches(dbg);
 
   sp_da_for(dbg->breakpoints, it) {
     dbg_breakpoint_t* bp = &dbg->breakpoints[it];
