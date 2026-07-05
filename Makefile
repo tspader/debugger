@@ -1,0 +1,28 @@
+ROOT        := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
+HOST_TRIPLE := $(shell uname -m)-linux-gnu
+TRIPLE      ?= $(HOST_TRIPLE)
+
+BUILD := $(ROOT)/.build
+WORK  := $(BUILD)/work/$(TRIPLE)
+STORE := $(BUILD)/store/$(TRIPLE)
+BIN   := $(STORE)/bin/dbg
+
+.PHONY: all build configure fetch run clean
+all: build
+	@ln -sfn $(STORE) $(ROOT)/build
+	@echo "build -> $(STORE)"
+
+build: configure
+	@cmake --build $(WORK) --parallel
+
+configure: fetch
+	@cmake -S $(ROOT) -B $(WORK) -DTRIPLE=$(TRIPLE)
+
+fetch:
+	@cmake -P $(ROOT)/cmake/fetch.cmake
+
+run: all
+	@$(ROOT)/build/bin/dbg
+
+clean:
+	rm -rf $(BUILD) $(ROOT)/build

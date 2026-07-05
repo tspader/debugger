@@ -1,0 +1,18 @@
+add_executable(dbg
+  main.c
+  model.c
+  ui.c
+  render_clay_sdl3.c
+)
+
+target_include_directories(dbg PRIVATE
+  ${SRC_DIR}
+  ${SOURCE_ROOT}/sp
+  ${SOURCE_ROOT}/clay
+)
+
+target_link_libraries(dbg PRIVATE
+  SDL3::SDL3-static
+  SDL3_ttf::SDL3_ttf-static
+  m
+)

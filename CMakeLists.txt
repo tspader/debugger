@@ -1,0 +1,20 @@
+cmake_minimum_required(VERSION 3.24)
+
+if(NOT DEFINED TRIPLE)
+  message(FATAL_ERROR "TRIPLE not set — build via the top-level Makefile")
+endif()
+
+project(dbg LANGUAGES C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+set(SRC_DIR     ${CMAKE_SOURCE_DIR}/src)
+set(SOURCE_ROOT ${CMAKE_SOURCE_DIR}/.build/source)
+set(STORE       ${CMAKE_SOURCE_DIR}/.build/store/${TRIPLE})
+
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${STORE}/bin)
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${STORE}/lib)
+
+include(${CMAKE_SOURCE_DIR}/cmake/libs.cmake)
+add_subdirectory(src)
