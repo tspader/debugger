@@ -1,14 +1,16 @@
 #define SP_IMPLEMENTATION
 #include "sp.h"
+#include "sp/sp_glob.h"
 
 #define UTEST_IMPLEMENTATION
 #include "utest.h"
 
+#define SP_TEST_IMPLEMENTATION
+#include "test.h"
+
 #include "dbg.h"
 #include "input.h"
 #include "script.h"
-
-#define ur (*utest_result)
 
 UTEST_STATE();
 
@@ -47,6 +49,16 @@ typedef struct {
 
 UTEST_EMPTY_FIXTURE(dbg)
 
+void feed_keys(s32* utest_result, dbg_t* dbg, in_t* in, const c8* keys) {
+  script_t script = sp_zero;
+  ASSERT_TRUE(script_parse(&script, tc.mem, sp_cstr_as_str(keys)));
+  in_key_t key = sp_zero;
+  while (script_next(&script, &key)) {
+    act_t act = in_key(in, key, dbg->pick.open);
+    dbg_apply(dbg, act);
+  }
+}
+
 void run_dbg_test(s32* utest_result, dbg_test_t t) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
@@ -58,13 +70,7 @@ void run_dbg_test(s32* utest_result, dbg_test_t t) {
   if (t.keys) {
     u32 repeat = sp_max(t.repeat, 1);
     sp_for(rt, repeat) {
-      script_t script = sp_zero;
-      ASSERT_TRUE(script_parse(&script, tc.mem, sp_cstr_as_str(t.keys)));
-      in_key_t key = sp_zero;
-      while (script_next(&script, &key)) {
-        act_t act = in_key(&in, key, dbg.pick.open);
-        dbg_apply(&dbg, act);
-      }
+      feed_keys(utest_result, &dbg, &in, t.keys);
     }
   }
 
@@ -232,7 +238,7 @@ UTEST_F(dbg, wheel_scroll_view_larger_than_file) {
 
 UTEST_F(dbg, l_clamps_in_switched_file) {
   run_dbg_test(&ur, (dbg_test_t) {
-    .keys = "<space>ffproto<cr>"
+    .keys = "<space>fbproto<cr>"
       "llllllllllllllllllllllllllllllllllllllllllllllllll"
       "llllllllllllllllllllllllllllllllllllllllllllllllll",
     .expect = { .active_file = 1, .col = 68 },
@@ -271,72 +277,382 @@ UTEST_F(dbg, stray_pick_actions_when_closed) {
 
 UTEST_F(dbg, picker_typing_works_after_failed_confirm) {
   run_dbg_test(&ur, (dbg_test_t) {
-    .keys = "<space>ffzzz<cr><bs><bs><bs>proto<cr>",
+    .keys = "<space>fbzzz<cr><bs><bs><bs>proto<cr>",
     .expect = { .active_file = 1 },
   });
 }
 
 UTEST_F(dbg, picker_opens_with_files) {
   run_dbg_test(&ur, (dbg_test_t) {
-    .keys = "<space>ff",
+    .keys = "<space>fb",
     .expect = { .pick_open = true, .pick_selected = "main.c" },
   });
 }
 
 UTEST_F(dbg, picker_confirm_opens_file) {
   run_dbg_test(&ur, (dbg_test_t) {
-    .keys = "<space>ffproto<cr>",
+    .keys = "<space>fbproto<cr>",
     .expect = { .active_file = 1 },
   });
 }
 
 UTEST_F(dbg, picker_confirm_resets_cursor) {
   run_dbg_test(&ur, (dbg_test_t) {
-    .keys = "jjll<space>ffmain<cr>",
+    .keys = "jjll<space>fbmain<cr>",
     .expect = { .active_file = 2 },
   });
 }
 
 UTEST_F(dbg, picker_cancel_keeps_file) {
   run_dbg_test(&ur, (dbg_test_t) {
-    .keys = "<space>ffproto<esc>",
+    .keys = "<space>fbproto<esc>",
     .expect = sp_zero,
   });
 }
 
 UTEST_F(dbg, picker_confirm_no_match_stays_open) {
   run_dbg_test(&ur, (dbg_test_t) {
-    .keys = "<space>ffzzz<cr>",
+    .keys = "<space>fbzzz<cr>",
     .expect = { .pick_open = true },
   });
 }
 
 UTEST_F(dbg, picker_escape_after_failed_confirm) {
   run_dbg_test(&ur, (dbg_test_t) {
-    .keys = "<space>ffzzz<cr><esc>j",
+    .keys = "<space>fbzzz<cr><esc>j",
     .expect = { .line = 1 },
   });
 }
 
 UTEST_F(dbg, picker_prev_selects_second_best) {
   run_dbg_test(&ur, (dbg_test_t) {
-    .keys = "<space>ff<c-p><cr>",
+    .keys = "<space>fb<c-p><cr>",
     .expect = { .active_file = 1 },
   });
 }
 
 UTEST_F(dbg, picker_swallows_hjkl) {
   run_dbg_test(&ur, (dbg_test_t) {
-    .keys = "<space>ffjj<esc>",
+    .keys = "<space>fbjj<esc>",
     .expect = sp_zero,
   });
 }
 
 UTEST_F(dbg, reopen_has_no_duplicates) {
   run_dbg_test(&ur, (dbg_test_t) {
-    .keys = "<space>ff<esc><space>ffproto<cr>",
+    .keys = "<space>fb<esc><space>fbproto<cr>",
     .expect = { .active_file = 1 },
   });
+}
+
+#define FS_TEST_MAX_FILES 8
+
+typedef struct {
+  const c8* path;
+  const c8* content;
+} fs_file_t;
+
+typedef struct {
+  bool pick_open;
+  const c8* labels [FS_TEST_MAX_FILES];
+  const c8* selected;
+  const c8* active_name;
+  const c8* active_text;
+  const c8* binary;
+  u32 num_files;
+} fs_expect_t;
+
+typedef struct {
+  const c8* dir;
+  fs_file_t files [FS_TEST_MAX_FILES];
+  const c8* gitignore;
+  const c8* keys;
+  fs_expect_t expect;
+} fs_test_t;
+
+void run_fs_test(s32* utest_result, fs_test_t t) {
+  sp_test_file_manager_t fm = sp_zero;
+  sp_test_file_manager_init(&fm);
+  sp_str_t root = sp_test_file_create_dir(&fm, t.dir);
+
+  sp_carr_for(t.files, it) {
+    if (!t.files[it].path) break;
+    sp_test_file_create_ex((sp_test_file_config_t) {
+      .path = sp_fs_join_path(fm.mem, root, sp_cstr_as_str(t.files[it].path)),
+      .content = t.files[it].content ? sp_cstr_as_str(t.files[it].content) : sp_str_lit("stub\n"),
+    });
+  }
+  if (t.gitignore) {
+    sp_test_file_create_ex((sp_test_file_config_t) {
+      .path = sp_fs_join_path(fm.mem, root, sp_str_lit(".gitignore")),
+      .content = sp_cstr_as_str(t.gitignore),
+    });
+  }
+
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+  dbg.root = sp_str_copy(tc.mem, root);
+
+  in_t in = sp_zero;
+  in_init(&in);
+  feed_keys(utest_result, &dbg, &in, t.keys);
+
+  EXPECT_EQ_MSG(t.expect.pick_open, dbg.pick.open, "pick open");
+  if (t.expect.num_files) {
+    EXPECT_EQ_MSG((u64)t.expect.num_files, sp_da_size(dbg.files), "num files");
+  }
+
+  if (t.expect.labels[0]) {
+    u32 num_labels = 0;
+    sp_carr_for(t.expect.labels, it) {
+      if (!t.expect.labels[it]) break;
+      num_labels++;
+    }
+    ASSERT_EQ((u64)num_labels, sp_da_size(dbg.pick.matches));
+    sp_for(it, num_labels) {
+      pick_entry_t* entry = &dbg.pick.entries[dbg.pick.matches[it].entry];
+      EXPECT_STREQ(t.expect.labels[it], sp_str_to_cstr(tc.mem, entry->label));
+    }
+  }
+
+  if (t.expect.selected) {
+    pick_entry_t* selected = pick_selected(&dbg.pick);
+    ASSERT_NE(selected, SP_NULLPTR);
+    EXPECT_STREQ(t.expect.selected, sp_str_to_cstr(tc.mem, selected->label));
+  }
+
+  if (t.expect.active_name) {
+    EXPECT_STREQ(t.expect.active_name, sp_str_to_cstr(tc.mem, dbg_active_file(&dbg)->name));
+  }
+  if (t.expect.active_text) {
+    EXPECT_STREQ(t.expect.active_text, sp_str_to_cstr(tc.mem, dbg_active_file(&dbg)->text));
+  }
+  if (t.expect.binary) {
+    sp_str_t full = sp_fs_join_path(tc.mem, sp_str_strip_right(root, sp_str_lit("/")), sp_cstr_as_str(t.expect.binary));
+    EXPECT_STREQ(sp_str_to_cstr(tc.mem, full), sp_str_to_cstr(tc.mem, dbg.binary));
+  }
+
+  sp_test_file_manager_cleanup(&fm);
+}
+
+UTEST_F(dbg, fs_lists_files_best_at_bottom) {
+  run_fs_test(&ur, (fs_test_t) {
+    .dir = "fs_lists",
+    .files = {
+      { "main.c" },
+      { "notes.md" },
+      { "sub/util.c" },
+    },
+    .keys = "<space>ff",
+    .expect = {
+      .pick_open = true,
+      .labels = { "sub/util.c", "notes.md", "main.c" },
+      .selected = "main.c",
+      .num_files = 3,
+    },
+  });
+}
+
+UTEST_F(dbg, fs_respects_gitignore) {
+  run_fs_test(&ur, (fs_test_t) {
+    .dir = "fs_gitignore",
+    .files = {
+      { "main.c" },
+      { "debug.log" },
+      { "build/gen.c" },
+      { ".git/config" },
+    },
+    .gitignore = "*.log\nbuild/\n",
+    .keys = "<space>ff",
+    .expect = {
+      .pick_open = true,
+      .labels = { ".gitignore", "main.c" },
+      .selected = "main.c",
+    },
+  });
+}
+
+UTEST_F(dbg, fs_anchored_gitignore_pattern) {
+  run_fs_test(&ur, (fs_test_t) {
+    .dir = "fs_anchored",
+    .files = {
+      { "main.c" },
+      { "gen/a.c" },
+    },
+    .gitignore = "/gen\n",
+    .keys = "<space>ff",
+    .expect = {
+      .pick_open = true,
+      .labels = { ".gitignore", "main.c" },
+      .selected = "main.c",
+    },
+  });
+}
+
+UTEST_F(dbg, fs_confirm_opens_from_disk) {
+  run_fs_test(&ur, (fs_test_t) {
+    .dir = "fs_open",
+    .files = {
+      { "main2.c" },
+      { "sub/util.c", "u32 util(void) { return 1; }\n" },
+    },
+    .keys = "<space>ffutil<cr>",
+    .expect = {
+      .active_name = "util.c",
+      .active_text = "u32 util(void) { return 1; }\n",
+      .num_files = 4,
+    },
+  });
+}
+
+UTEST_F(dbg, fs_reopen_does_not_duplicate) {
+  run_fs_test(&ur, (fs_test_t) {
+    .dir = "fs_reopen",
+    .files = {
+      { "main2.c" },
+      { "sub/util.c", "u32 util(void) { return 1; }\n" },
+    },
+    .keys = "<space>ffutil<cr><space>ffutil<cr>",
+    .expect = {
+      .active_name = "util.c",
+      .num_files = 4,
+    },
+  });
+}
+
+UTEST_F(dbg, fs_cancel_adds_nothing) {
+  run_fs_test(&ur, (fs_test_t) {
+    .dir = "fs_cancel",
+    .files = {
+      { "main2.c" },
+    },
+    .keys = "<space>ff<esc>",
+    .expect = {
+      .num_files = 3,
+    },
+  });
+}
+
+UTEST_F(dbg, fs_unreadable_confirm_keeps_going) {
+  run_fs_test(&ur, (fs_test_t) {
+    .dir = "fs_filter_all",
+    .files = {
+      { "main2.c" },
+    },
+    .keys = "<space>ffzzz<cr>",
+    .expect = {
+      .pick_open = true,
+      .num_files = 3,
+    },
+  });
+}
+
+UTEST_F(dbg, bin_lists_only_extensionless_elf) {
+  run_fs_test(&ur, (fs_test_t) {
+    .dir = "bin_lists",
+    .files = {
+      { "tool", "\x7f" "ELF\x02\x01\x01" },
+      { "script", "#!/bin/sh\n" },
+      { "elfy.c", "\x7f" "ELF\x02\x01\x01" },
+      { "main.c" },
+    },
+    .keys = "<space>fo",
+    .expect = {
+      .pick_open = true,
+      .labels = { "tool" },
+      .selected = "tool",
+    },
+  });
+}
+
+UTEST_F(dbg, bin_scan_ignores_gitignore) {
+  run_fs_test(&ur, (fs_test_t) {
+    .dir = "bin_gitignore",
+    .files = {
+      { "build2/tool2", "\x7f" "ELF\x02\x01\x01" },
+      { "main.c" },
+    },
+    .gitignore = "build2\n",
+    .keys = "<space>fo",
+    .expect = {
+      .pick_open = true,
+      .labels = { "build2/tool2" },
+      .selected = "build2/tool2",
+    },
+  });
+}
+
+UTEST_F(dbg, bin_confirm_sets_session_binary) {
+  run_fs_test(&ur, (fs_test_t) {
+    .dir = "bin_confirm",
+    .files = {
+      { "tool", "\x7f" "ELF\x02\x01\x01" },
+      { "main.c" },
+    },
+    .keys = "<space>fo<cr>",
+    .expect = {
+      .binary = "tool",
+      .num_files = 3,
+    },
+  });
+}
+
+UTEST_F(dbg, bin_short_file_is_not_elf) {
+  run_fs_test(&ur, (fs_test_t) {
+    .dir = "bin_short",
+    .files = {
+      { "stub2", "\x7f" "E" },
+    },
+    .keys = "<space>fo",
+    .expect = {
+      .pick_open = true,
+    },
+  });
+}
+
+UTEST_F(dbg, preview_reads_and_caches) {
+  sp_test_file_manager_t fm = sp_zero;
+  sp_test_file_manager_init(&fm);
+  sp_str_t root = sp_test_file_create_dir(&fm, "fs_preview");
+  sp_test_file_create_ex((sp_test_file_config_t) {
+    .path = sp_fs_join_path(fm.mem, root, sp_str_lit("prev.c")),
+    .content = sp_str_lit("u32 x;\n"),
+  });
+
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+  dbg.root = sp_str_copy(tc.mem, root);
+
+  hl_source_t* source = dbg_preview_path(&dbg, sp_str_lit("prev.c"));
+  ASSERT_NE(source, SP_NULLPTR);
+  ASSERT_EQ(sp_da_size(source->lines), 1u);
+  EXPECT_STREQ("u32 x;", sp_str_to_cstr(tc.mem, source->lines[0].text));
+
+  EXPECT_EQ(source, dbg_preview_path(&dbg, sp_str_lit("prev.c")));
+  EXPECT_EQ(dbg_preview_path(&dbg, sp_str_lit("missing.c")), SP_NULLPTR);
+
+  sp_test_file_manager_cleanup(&fm);
+}
+
+UTEST_F(dbg, display_path_strips_root) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+  dbg.root = sp_str_lit("/home/user/proj");
+
+  sp_str_t stripped = dbg_display_path(&dbg, sp_str_lit("/home/user/proj/build/bin/tool"));
+  EXPECT_STREQ("build/bin/tool", sp_str_to_cstr(tc.mem, stripped));
+
+  sp_str_t outside = dbg_display_path(&dbg, sp_str_lit("/usr/bin/tool"));
+  EXPECT_STREQ("/usr/bin/tool", sp_str_to_cstr(tc.mem, outside));
+
+  sp_str_t sibling = dbg_display_path(&dbg, sp_str_lit("/home/user/proj2/tool"));
+  EXPECT_STREQ("/home/user/proj2/tool", sp_str_to_cstr(tc.mem, sibling));
+}
+
+UTEST_F(dbg, pick_data_round_trip) {
+  u64 data = dbg_pick_data(DBG_PICK_PATH, 7);
+  EXPECT_EQ(dbg_pick_kind(data), DBG_PICK_PATH);
+  EXPECT_EQ(dbg_pick_index(data), 7u);
 }
 
 UTEST_F(dbg, picker_entries_carry_file_payload) {

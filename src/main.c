@@ -1,5 +1,6 @@
 #define SP_IMPLEMENTATION
 #include "sp.h"
+#include "sp/sp_glob.h"
 
 #define CLAY_IMPLEMENTATION
 #include "clay.h"

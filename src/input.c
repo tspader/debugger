@@ -6,7 +6,9 @@ typedef struct {
 } in_binding_t;
 
 static const in_binding_t in_bindings [] = {
-  { "ff", ACT_PICK_FILES },
+  { "ff", ACT_PICK_PATHS },
+  { "fb", ACT_PICK_FILES },
+  { "fo", ACT_PICK_BINARIES },
 };
 
 void in_init(in_t* in) {

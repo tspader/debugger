@@ -22,9 +22,21 @@ typedef struct {
 
 typedef struct {
   sp_str_t name;
+  sp_str_t path;
   sp_str_t text;
   hl_source_t hl;
 } dbg_file_t;
+
+typedef enum {
+  DBG_PICK_FILE,
+  DBG_PICK_PATH,
+  DBG_PICK_BINARY,
+} dbg_pick_kind_t;
+
+typedef struct {
+  hl_source_t hl;
+  bool ok;
+} dbg_preview_t;
 
 typedef struct {
   u32 line;
@@ -45,6 +57,10 @@ typedef struct {
   u32 scroll;
   u32 view_lines;
   pick_t pick;
+  sp_str_t binary;
+  sp_str_t root;
+  sp_da(sp_str_t) paths;
+  sp_str_ht(dbg_preview_t) previews;
 } dbg_t;
 
 void              dbg_init(dbg_t* dbg, sp_mem_t mem, sp_intern_t* intern);
@@ -53,6 +69,13 @@ dbg_breakpoint_t* dbg_find_breakpoint(dbg_t* dbg, u32 file, u32 line);
 void              dbg_toggle_breakpoint(dbg_t* dbg, u32 file, u32 line);
 void              dbg_apply(dbg_t* dbg, act_t action);
 void              dbg_open_file(dbg_t* dbg, u32 file);
+void              dbg_open_path(dbg_t* dbg, sp_str_t path);
+void              dbg_scan(dbg_t* dbg, bool binaries);
+hl_source_t*      dbg_preview_path(dbg_t* dbg, sp_str_t path);
+sp_str_t          dbg_display_path(dbg_t* dbg, sp_str_t path);
 u32               dbg_line_len(dbg_t* dbg, u32 line);
+u64               dbg_pick_data(dbg_pick_kind_t kind, u32 index);
+dbg_pick_kind_t   dbg_pick_kind(u64 data);
+u32               dbg_pick_index(u64 data);
 
 #endif

@@ -1,4 +1,5 @@
 #include "dbg.h"
+#include "sp/sp_glob.h"
 
 static const c8* dbg_source_socket =
 "UTEST_F(sys_socket, recv_times_out_when_idle) {\n"
@@ -95,6 +96,7 @@ static void dbg_add_file(dbg_t* dbg, sp_str_t name, const c8* source) {
   sp_str_t text = sp_cstr_as_str(source);
   dbg_file_t file = {
     .name = name,
+    .path = name,
     .text = text,
     .hl = hl_highlight(&dbg->hl, dbg->mem, text),
   };
@@ -118,6 +120,10 @@ void dbg_init(dbg_t* dbg, sp_mem_t mem, sp_intern_t* intern) {
   dbg->watches = sp_da_new(mem, dbg_watch_t);
   dbg->breakpoints = sp_da_new(mem, dbg_breakpoint_t);
   pick_init(&dbg->pick, mem);
+  dbg->paths = sp_da_new(mem, sp_str_t);
+  sp_str_ht_init(mem, dbg->previews);
+  dbg->binary = sp_str_lit("/home/spader/source/proto/build/bin/server");
+  dbg->root = sp_fs_get_cwd(mem);
 
   dbg_add_file(dbg, sp_str_lit("socket.c"), dbg_source_socket);
   dbg_add_file(dbg, sp_str_lit("proto.c"), dbg_source_proto);
@@ -169,6 +175,166 @@ dbg_breakpoint_t* dbg_find_breakpoint(dbg_t* dbg, u32 file, u32 line) {
   return SP_NULLPTR;
 }
 
+u64 dbg_pick_data(dbg_pick_kind_t kind, u32 index) {
+  return ((u64)kind << 32) | (u64)index;
+}
+
+dbg_pick_kind_t dbg_pick_kind(u64 data) {
+  return (dbg_pick_kind_t)(data >> 32);
+}
+
+u32 dbg_pick_index(u64 data) {
+  return (u32)data;
+}
+
+static sp_str_t dbg_full_path(dbg_t* dbg, sp_mem_t mem, sp_str_t path) {
+  if (sp_fs_is_absolute(path)) return path;
+  return sp_fs_join_path(mem, sp_str_strip_right(dbg->root, sp_str_lit("/")), path);
+}
+
+sp_str_t dbg_display_path(dbg_t* dbg, sp_str_t path) {
+  sp_str_t root = sp_str_strip_right(dbg->root, sp_str_lit("/"));
+  if (sp_str_empty(root)) return path;
+  if (path.len <= root.len + 1) return path;
+  if (!sp_str_starts_with(path, root)) return path;
+  if (path.data[root.len] != '/') return path;
+  return sp_str_sub(path, (s32)root.len + 1, (s32)(path.len - root.len - 1));
+}
+
+static void dbg_scan_prune(sp_fs_it_t* it) {
+  if (sp_da_empty(it->stack)) return;
+  sp_fs_it_frame_t* top = sp_da_back(it->stack);
+  if (!sp_str_equal(top->path, it->entry.path)) return;
+  sp_sys_fs_it_close(&top->sys);
+  sp_da_pop(it->stack);
+}
+
+static void dbg_scan_load_gitignore(sp_mem_t mem, sp_glob_set_t* ignores, sp_str_t root) {
+  sp_str_t content = sp_zero;
+  if (sp_io_read_file(mem, sp_fs_join_path(mem, root, sp_str_lit(".gitignore")), &content)) {
+    return;
+  }
+
+  sp_da(sp_str_t) lines = sp_str_split_c8(mem, content, '\n');
+  sp_da_for(lines, it) {
+    sp_str_t line = sp_str_strip_right(sp_str_trim(lines[it]), sp_str_lit("/"));
+    if (sp_str_empty(line)) continue;
+    if (sp_str_at(line, 0) == '#') continue;
+    if (sp_str_at(line, 0) == '/') line = sp_str_sub(line, 1, (s32)line.len - 1);
+    sp_glob_set_add_str(ignores, line);
+  }
+}
+
+static bool dbg_is_elf(sp_str_t path) {
+  sp_io_file_reader_t reader = sp_zero;
+  if (sp_io_file_reader_from_path(&reader, path)) return false;
+
+  u8 magic [4] = sp_zero;
+  u64 bytes_read = 0;
+  sp_err_t err = sp_io_read(&reader.base, magic, sizeof(magic), &bytes_read);
+  sp_io_file_reader_close(&reader);
+
+  if (err || bytes_read != sizeof(magic)) return false;
+  return magic[0] == 0x7f && magic[1] == 'E' && magic[2] == 'L' && magic[3] == 'F';
+}
+
+void dbg_scan(dbg_t* dbg, bool binaries) {
+  sp_da_clear(dbg->paths);
+
+  sp_mem_arena_marker_t marker = sp_mem_begin_scratch();
+  sp_mem_t scratch = sp_mem_get_scratch();
+
+  sp_str_t root = sp_str_strip_right(dbg->root, sp_str_lit("/"));
+
+  sp_glob_set_t* ignores = sp_glob_set_new(scratch);
+  sp_glob_set_add(ignores, ".git");
+  if (!binaries) {
+    dbg_scan_load_gitignore(scratch, ignores, root);
+  }
+  sp_glob_set_build(ignores);
+
+  sp_fs_for_recursive(scratch, root, it) {
+    sp_str_t rel = sp_str_sub(it.entry.path, (s32)root.len + 1, (s32)(it.entry.path.len - root.len - 1));
+    bool ignored = sp_glob_set_match(ignores, rel) || sp_glob_set_match(ignores, it.entry.name);
+
+    if (it.entry.kind == SP_FS_KIND_DIR) {
+      if (ignored) {
+        dbg_scan_prune(&it);
+      }
+      continue;
+    }
+
+    if (it.entry.kind != SP_FS_KIND_FILE) continue;
+    if (ignored) continue;
+    if (binaries) {
+      if (!sp_str_empty(sp_fs_get_ext(it.entry.name))) continue;
+      if (!dbg_is_elf(it.entry.path)) continue;
+    }
+    sp_da_push(dbg->paths, sp_intern_get_or_insert_str(dbg->intern, rel));
+  }
+
+  sp_mem_end_scratch(marker);
+
+  sp_da_sort(dbg->paths, sp_str_sort_kernel_alphabetical);
+  sp_da_for(dbg->paths, it) {
+    pick_add(&dbg->pick, (pick_entry_t) {
+      .label = dbg->paths[it],
+      .data = dbg_pick_data(binaries ? DBG_PICK_BINARY : DBG_PICK_PATH, (u32)it),
+    });
+  }
+}
+
+void dbg_open_path(dbg_t* dbg, sp_str_t path) {
+  sp_str_t full = dbg_full_path(dbg, dbg->mem, path);
+
+  sp_da_for(dbg->files, it) {
+    if (sp_str_equal(dbg->files[it].path, full)) {
+      dbg_open_file(dbg, (u32)it);
+      return;
+    }
+  }
+
+  sp_str_t text = sp_zero;
+  if (sp_io_read_file(dbg->mem, full, &text)) {
+    sp_log_err("could not read {}", sp_fmt_str(full));
+    return;
+  }
+
+  dbg_file_t file = {
+    .name = sp_fs_get_name(full),
+    .path = full,
+    .text = text,
+    .hl = hl_highlight(&dbg->hl, dbg->mem, text),
+  };
+  sp_da_push(dbg->files, file);
+  dbg_open_file(dbg, (u32)sp_da_size(dbg->files) - 1);
+}
+
+#define DBG_PREVIEW_MAX_BYTES (128 * 1024)
+
+hl_source_t* dbg_preview_path(dbg_t* dbg, sp_str_t path) {
+  sp_str_t key = sp_intern_get_or_insert_str(dbg->intern, path);
+  dbg_preview_t* cached = sp_str_ht_get(dbg->previews, key);
+  if (cached) return cached->ok ? &cached->hl : SP_NULLPTR;
+
+  sp_mem_arena_marker_t marker = sp_mem_begin_scratch();
+  sp_mem_t scratch = sp_mem_get_scratch();
+  sp_str_t full = dbg_full_path(dbg, scratch, path);
+
+  dbg_preview_t preview = sp_zero;
+  sp_str_t text = sp_zero;
+  if (!sp_io_read_file(scratch, full, &text) && text.len <= DBG_PREVIEW_MAX_BYTES) {
+    sp_str_t kept = sp_str_copy(dbg->mem, text);
+    preview.hl = hl_highlight(&dbg->hl, dbg->mem, kept);
+    preview.ok = true;
+  }
+  sp_mem_end_scratch(marker);
+
+  sp_str_ht_insert(dbg->previews, key, preview);
+  cached = sp_str_ht_get(dbg->previews, key);
+  return cached->ok ? &cached->hl : SP_NULLPTR;
+}
+
 static u32 dbg_num_lines(dbg_t* dbg) {
   return (u32)sp_da_size(dbg_active_file(dbg)->hl.lines);
 }
@@ -213,9 +379,17 @@ void dbg_apply(dbg_t* dbg, act_t action) {
         pick_add(&dbg->pick, (pick_entry_t) {
           .label = dbg->files[it].name,
           .preview = dbg->files[it].text,
-          .data = (u64)it,
+          .data = dbg_pick_data(DBG_PICK_FILE, (u32)it),
         });
       }
+    } break;
+    case ACT_PICK_PATHS: {
+      pick_open(&dbg->pick);
+      dbg_scan(dbg, false);
+    } break;
+    case ACT_PICK_BINARIES: {
+      pick_open(&dbg->pick);
+      dbg_scan(dbg, true);
     } break;
     case ACT_PICK_NEXT: {
       pick_next(&dbg->pick);
@@ -232,7 +406,17 @@ void dbg_apply(dbg_t* dbg, act_t action) {
     case ACT_PICK_CONFIRM: {
       pick_entry_t* entry = pick_selected(&dbg->pick);
       if (!entry) break;
-      dbg_open_file(dbg, (u32)entry->data);
+      switch (dbg_pick_kind(entry->data)) {
+        case DBG_PICK_FILE: {
+          dbg_open_file(dbg, dbg_pick_index(entry->data));
+        } break;
+        case DBG_PICK_PATH: {
+          dbg_open_path(dbg, dbg->paths[dbg_pick_index(entry->data)]);
+        } break;
+        case DBG_PICK_BINARY: {
+          dbg->binary = dbg_full_path(dbg, dbg->mem, dbg->paths[dbg_pick_index(entry->data)]);
+        } break;
+      }
       pick_close(&dbg->pick);
     } break;
     case ACT_PICK_CANCEL: {

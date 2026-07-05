@@ -96,6 +96,8 @@ static const Clay_Color ui_token_colors [HL_TOKEN_COUNT] = {
 #define UI_LINE_HEIGHT   20
 #define UI_ROW_HEIGHT    24
 #define UI_HEADER_HEIGHT 28
+#define UI_PICK_PREVIEW_MAX_LINES 64
+#define UI_PICK_LIST_ROWS 12
 
 static dbg_t* ui_dbg;
 static sp_mem_t ui_frame;
@@ -544,16 +546,30 @@ static void ui_pick_preview(dbg_t* dbg) {
     .clip = { .horizontal = true, .vertical = true },
   }) {
     pick_entry_t* entry = pick_selected(&dbg->pick);
-    if (entry && entry->data < sp_da_size(dbg->files)) {
-      dbg_file_t* file = &dbg->files[entry->data];
-      sp_da_for(file->hl.lines, it) {
+    hl_source_t* source = SP_NULLPTR;
+    if (entry) {
+      switch (dbg_pick_kind(entry->data)) {
+        case DBG_PICK_FILE: {
+          source = &dbg->files[dbg_pick_index(entry->data)].hl;
+        } break;
+        case DBG_PICK_PATH: {
+          source = dbg_preview_path(dbg, entry->label);
+        } break;
+        case DBG_PICK_BINARY: {
+        } break;
+      }
+    }
+
+    if (source) {
+      sp_da_for(source->lines, it) {
+        if (it >= UI_PICK_PREVIEW_MAX_LINES) break;
         CLAY(CLAY_IDI("PickPreviewLine", (u32)it), {
           .layout = {
             .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(UI_LINE_HEIGHT) },
             .childAlignment = { .y = CLAY_ALIGN_Y_CENTER },
           },
         }) {
-          ui_code_spans(&file->hl.lines[it], false, 0);
+          ui_code_spans(&source->lines[it], false, 0);
         }
       }
     }
@@ -570,7 +586,12 @@ static void ui_pick_list(dbg_t* dbg) {
     .backgroundColor = ui_theme.bg.panel,
     .border = { .color = ui_theme.border.strong, .width = { .top = 1 } },
   }) {
-    sp_da_for(pick->matches, it) {
+    u32 count = (u32)sp_da_size(pick->matches);
+    u32 start = count > UI_PICK_LIST_ROWS ? count - UI_PICK_LIST_ROWS : 0;
+    if (pick->cursor < start) start = pick->cursor;
+    u32 end = sp_min(start + UI_PICK_LIST_ROWS, count);
+
+    sp_for_range(it, start, end) {
       bool selected = (u32)it == pick->cursor;
       CLAY(CLAY_IDI("PickRow", (u32)it), {
         .layout = {
@@ -650,6 +671,28 @@ static void ui_pick_modal(dbg_t* dbg) {
   }
 }
 
+static void ui_session(dbg_t* dbg) {
+  CLAY(CLAY_ID("Session"), {
+    .layout = {
+      .layoutDirection = CLAY_TOP_TO_BOTTOM,
+      .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
+    },
+    .backgroundColor = ui_theme.bg.panel,
+  }) {
+    ui_panel_header(CLAY_STRING("Session"));
+
+    CLAY(CLAY_ID("SessionExe"), {
+      .layout = {
+        .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(UI_ROW_HEIGHT) },
+      },
+      .border = { .color = ui_theme.border.subtle, .width = { .bottom = 1 } },
+    }) {
+      ui_cell(CLAY_SIZING_PERCENT(0.24f), sp_str_lit("Executable"), ui_theme.fg.muted, UI_FONT_UI);
+      ui_cell(CLAY_SIZING_GROW(0), dbg_display_path(dbg, dbg->binary), ui_theme.fg.code, UI_FONT_CODE);
+    }
+  }
+}
+
 static void ui_sidebar(dbg_t* dbg) {
   CLAY(CLAY_ID("Sidebar"), {
     .layout = {
@@ -659,6 +702,7 @@ static void ui_sidebar(dbg_t* dbg) {
     },
     .backgroundColor = ui_theme.border.strong,
   }) {
+    ui_session(dbg);
     ui_watches(dbg);
     ui_breakpoints(dbg);
   }

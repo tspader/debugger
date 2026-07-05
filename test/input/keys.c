@@ -42,6 +42,8 @@ void run_in_test(s32* utest_result, in_test_t t) {
       case ACT_NONE:
       case ACT_SCROLL:
       case ACT_PICK_FILES:
+      case ACT_PICK_PATHS:
+      case ACT_PICK_BINARIES:
       case ACT_PICK_NEXT:
       case ACT_PICK_PREV:
       case ACT_PICK_BACKSPACE:
@@ -51,7 +53,9 @@ void run_in_test(s32* utest_result, in_test_t t) {
     }
 
     switch (act.kind) {
-      case ACT_PICK_FILES: {
+      case ACT_PICK_FILES:
+      case ACT_PICK_PATHS:
+      case ACT_PICK_BINARIES: {
         open = true;
       } break;
       case ACT_PICK_CONFIRM:
@@ -112,13 +116,35 @@ UTEST_F(in, alt_hjkl_no_move) {
   });
 }
 
-UTEST_F(in, leader_ff_opens_picker) {
+UTEST_F(in, leader_ff_opens_path_picker) {
   run_in_test(&ur, (in_test_t) {
     .keys = "<space>ff",
     .expect = {
       { .kind = ACT_NONE },
       { .kind = ACT_NONE },
+      { .kind = ACT_PICK_PATHS },
+    },
+  });
+}
+
+UTEST_F(in, leader_fb_opens_buffer_picker) {
+  run_in_test(&ur, (in_test_t) {
+    .keys = "<space>fb",
+    .expect = {
+      { .kind = ACT_NONE },
+      { .kind = ACT_NONE },
       { .kind = ACT_PICK_FILES },
+    },
+  });
+}
+
+UTEST_F(in, leader_fo_opens_binary_picker) {
+  run_in_test(&ur, (in_test_t) {
+    .keys = "<space>fo",
+    .expect = {
+      { .kind = ACT_NONE },
+      { .kind = ACT_NONE },
+      { .kind = ACT_PICK_BINARIES },
     },
   });
 }
@@ -166,7 +192,7 @@ UTEST_F(in, leader_after_reset_works) {
       { .kind = ACT_NONE },
       { .kind = ACT_NONE },
       { .kind = ACT_NONE },
-      { .kind = ACT_PICK_FILES },
+      { .kind = ACT_PICK_PATHS },
     },
   });
 }
@@ -283,7 +309,7 @@ UTEST_F(in, full_flow) {
     .expect = {
       { .kind = ACT_NONE },
       { .kind = ACT_NONE },
-      { .kind = ACT_PICK_FILES },
+      { .kind = ACT_PICK_PATHS },
       { .kind = ACT_PICK_TEXT, .ch = 's' },
       { .kind = ACT_PICK_TEXT, .ch = 'o' },
       { .kind = ACT_PICK_CONFIRM },
