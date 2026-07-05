@@ -34,6 +34,14 @@ static const struct {
   } current;
   Clay_Color accent;
   Clay_Color transparent;
+  struct {
+    Clay_Color line;
+    Clay_Color cursor_bg;
+    Clay_Color cursor_fg;
+  } edit;
+  struct {
+    Clay_Color selected;
+  } pick;
 } ui_theme = {
   .bg = {
     .app    = { 30, 30, 30, 255 },
@@ -61,6 +69,14 @@ static const struct {
   },
   .accent      = { 0, 122, 204, 255 },
   .transparent = { 0, 0, 0, 0 },
+  .edit = {
+    .line      = { 255, 255, 255, 10 },
+    .cursor_bg = { 212, 212, 212, 255 },
+    .cursor_fg = { 30, 30, 30, 255 },
+  },
+  .pick = {
+    .selected = { 0, 122, 204, 70 },
+  },
 };
 
 static const Clay_Color ui_token_colors [HL_TOKEN_COUNT] = {
@@ -107,7 +123,7 @@ static void ui_handle_hit(Clay_ElementId id, Clay_PointerData pointer, void* use
     case UI_HIT_NONE: {
     } break;
     case UI_HIT_TAB: {
-      ui_dbg->active_file = index;
+      dbg_open_file(ui_dbg, index);
     } break;
     case UI_HIT_GUTTER: {
       dbg_toggle_breakpoint(ui_dbg, ui_dbg->active_file, index);
@@ -188,16 +204,65 @@ static void ui_tab_bar(dbg_t* dbg) {
   }
 }
 
+static void ui_code_text(sp_str_t text, Clay_Color color) {
+  CLAY_TEXT(ui_str(text), CLAY_TEXT_CONFIG({
+    .fontId = UI_FONT_CODE,
+    .fontSize = 14,
+    .textColor = color,
+    .wrapMode = CLAY_TEXT_WRAP_NONE,
+  }));
+}
+
+static void ui_cursor_block(sp_str_t ch) {
+  CLAY_AUTO_ID({
+    .layout = {
+      .sizing = { sp_str_empty(ch) ? CLAY_SIZING_FIXED(8) : CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(UI_LINE_HEIGHT - 2) },
+      .childAlignment = { .y = CLAY_ALIGN_Y_CENTER },
+    },
+    .backgroundColor = ui_theme.edit.cursor_bg,
+  }) {
+    if (!sp_str_empty(ch)) {
+      ui_code_text(ch, ui_theme.edit.cursor_fg);
+    }
+  }
+}
+
+static void ui_code_spans(hl_line_t* source_line, bool with_cursor, u32 cursor_col) {
+  u32 col = 0;
+  sp_da_for(source_line->spans, it) {
+    hl_span_t* span = &source_line->spans[it];
+    u32 end = col + span->text.len;
+    if (!with_cursor || cursor_col < col || cursor_col >= end) {
+      ui_code_text(span->text, ui_token_colors[span->token]);
+    }
+    else {
+      u32 cut = cursor_col - col;
+      if (cut) {
+        ui_code_text(sp_str_sub(span->text, 0, (s32)cut), ui_token_colors[span->token]);
+      }
+      ui_cursor_block(sp_str_sub(span->text, (s32)cut, 1));
+      if (cut + 1 < span->text.len) {
+        ui_code_text(sp_str_sub(span->text, (s32)cut + 1, (s32)(span->text.len - cut - 1)), ui_token_colors[span->token]);
+      }
+    }
+    col = end;
+  }
+  if (with_cursor && !col) {
+    ui_cursor_block(sp_str_lit(""));
+  }
+}
+
 static void ui_source_line(dbg_t* dbg, hl_line_t* source_line, u32 line) {
   dbg_breakpoint_t* bp = dbg_find_breakpoint(dbg, dbg->active_file, line);
   bool current = dbg->active_file == dbg->current_file && line == dbg->current_line;
+  bool cursor = line == dbg->cursor.line + 1;
 
   CLAY(CLAY_IDI("Line", line), {
     .layout = {
       .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(UI_LINE_HEIGHT) },
       .childAlignment = { .y = CLAY_ALIGN_Y_CENTER },
     },
-    .backgroundColor = current ? ui_theme.current.line : ui_theme.transparent,
+    .backgroundColor = current ? ui_theme.current.line : (cursor ? ui_theme.edit.line : ui_theme.transparent),
   }) {
     CLAY(CLAY_IDI("Gutter", line), {
       .layout = {
@@ -248,15 +313,7 @@ static void ui_source_line(dbg_t* dbg, hl_line_t* source_line, u32 line) {
       }
     }
 
-    sp_da_for(source_line->spans, it) {
-      hl_span_t* span = &source_line->spans[it];
-      CLAY_TEXT(ui_str(span->text), CLAY_TEXT_CONFIG({
-        .fontId = UI_FONT_CODE,
-        .fontSize = 14,
-        .textColor = ui_token_colors[span->token],
-        .wrapMode = CLAY_TEXT_WRAP_NONE,
-      }));
-    }
+    ui_code_spans(source_line, cursor, dbg->cursor.col);
   }
 }
 
@@ -269,6 +326,10 @@ static void ui_spacer(u32 height) {
 
 static void ui_source(dbg_t* dbg) {
   Clay_ElementData source_data = Clay_GetElementData(CLAY_ID("Source"));
+  f32 view_height = source_data.boundingBox.height - 12;
+  dbg->view_lines = view_height > 0 ? (u32)(view_height / UI_LINE_HEIGHT) : 0;
+
+  f32 scroll = (f32)dbg->scroll * UI_LINE_HEIGHT;
 
   CLAY(CLAY_ID("Source"), {
     .layout = {
@@ -277,13 +338,13 @@ static void ui_source(dbg_t* dbg) {
       .padding = { 0, 0, 6, 6 },
     },
     .backgroundColor = ui_theme.bg.app,
-    .clip = { .horizontal = true, .vertical = true, .childOffset = Clay_GetScrollOffset() },
+    .clip = { .horizontal = true, .vertical = true, .childOffset = { 0, -scroll } },
   }) {
     dbg_file_t* file = dbg_active_file(dbg);
     u32 num_lines = (u32)sp_da_size(file->hl.lines);
 
     hl_range_t range = hl_visible((hl_viewport_t) {
-      .scroll = -Clay_GetScrollOffset().y,
+      .scroll = scroll,
       .height = source_data.boundingBox.height,
       .line_height = UI_LINE_HEIGHT,
       .padding = 6,
@@ -472,6 +533,123 @@ static void ui_breakpoints(dbg_t* dbg) {
   }
 }
 
+static void ui_pick_preview(dbg_t* dbg) {
+  CLAY(CLAY_ID("PickPreview"), {
+    .layout = {
+      .layoutDirection = CLAY_TOP_TO_BOTTOM,
+      .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0) },
+      .padding = { 10, 10, 6, 6 },
+    },
+    .backgroundColor = ui_theme.bg.app,
+    .clip = { .horizontal = true, .vertical = true },
+  }) {
+    pick_entry_t* entry = pick_selected(&dbg->pick);
+    if (entry && entry->data < sp_da_size(dbg->files)) {
+      dbg_file_t* file = &dbg->files[entry->data];
+      sp_da_for(file->hl.lines, it) {
+        CLAY(CLAY_IDI("PickPreviewLine", (u32)it), {
+          .layout = {
+            .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(UI_LINE_HEIGHT) },
+            .childAlignment = { .y = CLAY_ALIGN_Y_CENTER },
+          },
+        }) {
+          ui_code_spans(&file->hl.lines[it], false, 0);
+        }
+      }
+    }
+  }
+}
+
+static void ui_pick_list(dbg_t* dbg) {
+  pick_t* pick = &dbg->pick;
+  CLAY(CLAY_ID("PickList"), {
+    .layout = {
+      .layoutDirection = CLAY_TOP_TO_BOTTOM,
+      .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
+    },
+    .backgroundColor = ui_theme.bg.panel,
+    .border = { .color = ui_theme.border.strong, .width = { .top = 1 } },
+  }) {
+    sp_da_for(pick->matches, it) {
+      bool selected = (u32)it == pick->cursor;
+      CLAY(CLAY_IDI("PickRow", (u32)it), {
+        .layout = {
+          .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(UI_ROW_HEIGHT) },
+          .padding = { 10, 10, 0, 0 },
+          .childGap = 8,
+          .childAlignment = { .y = CLAY_ALIGN_Y_CENTER },
+        },
+        .backgroundColor = selected ? ui_theme.pick.selected : ui_theme.transparent,
+      }) {
+        CLAY_TEXT(CLAY_STRING(">"), CLAY_TEXT_CONFIG({
+          .fontId = UI_FONT_CODE,
+          .fontSize = 13,
+          .textColor = selected ? ui_theme.accent : ui_theme.transparent,
+        }));
+        CLAY_TEXT(ui_str(pick->entries[pick->matches[it].entry].label), CLAY_TEXT_CONFIG({
+          .fontId = UI_FONT_UI,
+          .fontSize = 13,
+          .textColor = selected ? ui_theme.fg.strong : ui_theme.fg.primary,
+        }));
+      }
+    }
+  }
+}
+
+static void ui_pick_input(dbg_t* dbg) {
+  CLAY(CLAY_ID("PickInput"), {
+    .layout = {
+      .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(32) },
+      .padding = { 10, 10, 0, 0 },
+      .childGap = 8,
+      .childAlignment = { .y = CLAY_ALIGN_Y_CENTER },
+    },
+    .backgroundColor = ui_theme.bg.header,
+    .border = { .color = ui_theme.border.strong, .width = { .top = 1 } },
+  }) {
+    CLAY_TEXT(CLAY_STRING(">"), CLAY_TEXT_CONFIG({
+      .fontId = UI_FONT_CODE,
+      .fontSize = 14,
+      .textColor = ui_theme.accent,
+    }));
+    sp_str_t query = pick_query(&dbg->pick);
+    if (!sp_str_empty(query)) {
+      ui_code_text(query, ui_theme.fg.strong);
+    }
+    CLAY_AUTO_ID({
+      .layout = { .sizing = { CLAY_SIZING_FIXED(8), CLAY_SIZING_FIXED(16) } },
+      .backgroundColor = ui_theme.edit.cursor_bg,
+    });
+  }
+}
+
+static void ui_pick_modal(dbg_t* dbg) {
+  if (!dbg->pick.open) return;
+
+  Clay_ElementData root_data = Clay_GetElementData(CLAY_ID("Root"));
+  f32 root_width = root_data.boundingBox.width > 0 ? root_data.boundingBox.width : 1600;
+  f32 root_height = root_data.boundingBox.height > 0 ? root_data.boundingBox.height : 1000;
+
+  CLAY(CLAY_ID("PickModal"), {
+    .layout = {
+      .layoutDirection = CLAY_TOP_TO_BOTTOM,
+      .sizing = { CLAY_SIZING_FIXED(root_width * 0.55f), CLAY_SIZING_FIXED(root_height * 0.65f) },
+    },
+    .floating = {
+      .attachTo = CLAY_ATTACH_TO_ROOT,
+      .attachPoints = { CLAY_ATTACH_POINT_CENTER_CENTER, CLAY_ATTACH_POINT_CENTER_CENTER },
+      .zIndex = 10,
+    },
+    .backgroundColor = ui_theme.bg.panel,
+    .cornerRadius = CLAY_CORNER_RADIUS(6),
+    .border = { .color = ui_theme.accent, .width = CLAY_BORDER_OUTSIDE(1) },
+  }) {
+    ui_pick_preview(dbg);
+    ui_pick_list(dbg);
+    ui_pick_input(dbg);
+  }
+}
+
 static void ui_sidebar(dbg_t* dbg) {
   CLAY(CLAY_ID("Sidebar"), {
     .layout = {
@@ -501,6 +679,7 @@ Clay_RenderCommandArray ui_build(dbg_t* dbg, sp_mem_t frame) {
   }) {
     ui_editor(dbg);
     ui_sidebar(dbg);
+    ui_pick_modal(dbg);
   }
 
   return Clay_EndLayout();

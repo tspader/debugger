@@ -9,6 +9,8 @@
 
 #include "dbg.h"
 #include "ui.h"
+#include "input.h"
+#include "script.h"
 #include "render_clay_sdl3.h"
 
 #define APP_FONT_UI_PATH      "/usr/share/fonts/noto/NotoSans-Regular.ttf"
@@ -19,8 +21,55 @@ typedef struct {
   SDL_Window* window;
   Clay_SDL3RendererData renderer;
   dbg_t dbg;
+  in_t in;
+  script_t script;
+  bool has_script;
   sp_mem_t mem;
 } app_t;
+
+static bool app_key_from_sdl(SDL_KeyboardEvent* event, in_key_t* key) {
+  *key = sp_zero_s(in_key_t);
+  key->ctrl = (event->mod & SDL_KMOD_CTRL) != 0;
+  key->alt = (event->mod & SDL_KMOD_ALT) != 0;
+
+  switch (event->key) {
+    case SDLK_ESCAPE: {
+      key->code = IN_KEY_ESCAPE;
+      return true;
+    }
+    case SDLK_RETURN: {
+      key->code = IN_KEY_ENTER;
+      return true;
+    }
+    case SDLK_BACKSPACE: {
+      key->code = IN_KEY_BACKSPACE;
+      return true;
+    }
+    case SDLK_UP: {
+      key->code = IN_KEY_UP;
+      return true;
+    }
+    case SDLK_DOWN: {
+      key->code = IN_KEY_DOWN;
+      return true;
+    }
+  }
+
+  if (event->key >= 0x20 && event->key <= 0x7e) {
+    u32 code = event->key;
+    if ((event->mod & SDL_KMOD_SHIFT) && code >= 'a' && code <= 'z') {
+      code = code - 'a' + 'A';
+    }
+    key->code = code;
+    return true;
+  }
+  return false;
+}
+
+static void app_feed_key(app_t* app, in_key_t key) {
+  act_t act = in_key(&app->in, key, app->dbg.pick.open);
+  dbg_apply(&app->dbg, act);
+}
 
 static Clay_Dimensions app_measure_text(Clay_StringSlice text, Clay_TextElementConfig* config, void* user_data) {
   Clay_SDL3RendererData* renderer = (Clay_SDL3RendererData*)user_data;
@@ -43,6 +92,16 @@ s32 run(s32 num_args, const c8** args) {
   app->mem = mem;
   sp_intern_t* intern = sp_intern_new(mem);
   dbg_init(&app->dbg, mem, intern);
+  in_init(&app->in);
+
+  sp_for_range(it, 1, num_args - 1) {
+    if (!sp_cstr_equal(args[it], "--script")) continue;
+    if (!script_parse(&app->script, mem, sp_cstr_as_str(args[it + 1]))) {
+      sp_log_err("bad script: {}", sp_fmt_cstr(args[it + 1]));
+      return 1;
+    }
+    app->has_script = true;
+  }
   app->renderer.intern = intern;
   sp_ht_init(mem, app->renderer.fontCache);
   sp_ht_init(mem, app->renderer.textCache);
@@ -91,6 +150,7 @@ s32 run(s32 num_args, const c8** args) {
   Clay_SetMeasureTextFunction(app_measure_text, &app->renderer);
 
   u64 prev = SDL_GetTicks();
+  u64 frame = 0;
   bool quit = false;
   while (!quit) {
     Clay_Vector2 wheel = sp_zero;
@@ -108,7 +168,20 @@ s32 run(s32 num_args, const c8** args) {
           wheel.x += event.wheel.x;
           wheel.y += event.wheel.y;
         } break;
+        case SDL_EVENT_KEY_DOWN: {
+          in_key_t key = sp_zero;
+          if (app_key_from_sdl(&event.key, &key)) {
+            app_feed_key(app, key);
+          }
+        } break;
         default: break;
+      }
+    }
+
+    if (app->has_script && frame > 0) {
+      in_key_t key = sp_zero;
+      if (script_next(&app->script, &key)) {
+        app_feed_key(app, key);
       }
     }
 
@@ -116,6 +189,11 @@ s32 run(s32 num_args, const c8** args) {
     f32 mouse_y = 0;
     SDL_MouseButtonFlags buttons = SDL_GetMouseState(&mouse_x, &mouse_y);
     Clay_SetPointerState((Clay_Vector2) { mouse_x, mouse_y }, (buttons & SDL_BUTTON_LMASK) != 0);
+
+    if (wheel.y != 0 && !app->dbg.pick.open && Clay_PointerOver(Clay_GetElementId(CLAY_STRING("Source")))) {
+      dbg_apply(&app->dbg, (act_t) { .kind = ACT_SCROLL, .scroll = { .lines = (s32)(-wheel.y * 3) } });
+      wheel = sp_zero_s(Clay_Vector2);
+    }
 
     u64 now = SDL_GetTicks();
     f32 dt = (f32)(now - prev) / 1000.0f;
@@ -130,6 +208,7 @@ s32 run(s32 num_args, const c8** args) {
     SDL_Clay_RenderClayCommands(&app->renderer, &commands);
     SDL_RenderPresent(app->renderer.renderer);
     sp_mem_end_scratch(marker);
+    frame++;
   }
 
   return 0;

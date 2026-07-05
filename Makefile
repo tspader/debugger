@@ -26,6 +26,9 @@ run: all
 
 test: build
 	@$(STORE)/bin/test_hl
+	@$(STORE)/bin/test_input
+	@$(STORE)/bin/test_pick
+	@$(STORE)/bin/test_dbg
 
 clean:
 	rm -rf $(BUILD) $(ROOT)/build

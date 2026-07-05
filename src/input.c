@@ -1,0 +1,133 @@
+#include "input.h"
+
+typedef struct {
+  const c8* seq;
+  act_kind_t action;
+} in_binding_t;
+
+static const in_binding_t in_bindings [] = {
+  { "ff", ACT_PICK_FILES },
+};
+
+void in_init(in_t* in) {
+  *in = sp_zero_s(in_t);
+  in->leader = ' ';
+}
+
+static void in_reset(in_t* in) {
+  in->mode = IN_MODE_NORMAL;
+  in->seq_len = 0;
+}
+
+static bool in_printable(in_key_t key) {
+  return key.code >= 0x20 && key.code <= 0x7e && !key.ctrl && !key.alt;
+}
+
+static act_t in_key_pick(in_key_t key) {
+  act_t act = sp_zero;
+
+  if (key.ctrl && key.code == 'n') {
+    act.kind = ACT_PICK_NEXT;
+  }
+  else if (key.ctrl && key.code == 'p') {
+    act.kind = ACT_PICK_PREV;
+  }
+  else if (key.code == IN_KEY_DOWN) {
+    act.kind = ACT_PICK_NEXT;
+  }
+  else if (key.code == IN_KEY_UP) {
+    act.kind = ACT_PICK_PREV;
+  }
+  else if (key.code == IN_KEY_ENTER) {
+    act.kind = ACT_PICK_CONFIRM;
+  }
+  else if (key.code == IN_KEY_ESCAPE) {
+    act.kind = ACT_PICK_CANCEL;
+  }
+  else if (key.code == IN_KEY_BACKSPACE) {
+    act.kind = ACT_PICK_BACKSPACE;
+  }
+  else if (in_printable(key)) {
+    act.kind = ACT_PICK_TEXT;
+    act.ch = (c8)key.code;
+  }
+  return act;
+}
+
+static act_t in_key_leader(in_t* in, in_key_t key) {
+  act_t act = sp_zero;
+
+  if (!in_printable(key) || in->seq_len >= IN_SEQ_CAP) {
+    in_reset(in);
+    return act;
+  }
+  in->seq[in->seq_len++] = (c8)key.code;
+
+  bool prefix = false;
+  sp_carr_for(in_bindings, it) {
+    const c8* seq = in_bindings[it].seq;
+    u32 len = sp_cstr_len(seq);
+    if (in->seq_len > len) continue;
+    if (!sp_str_starts_with(sp_cstr_as_str(seq), (sp_str_t) { .data = in->seq, .len = in->seq_len })) continue;
+    if (in->seq_len == len) {
+      act.kind = in_bindings[it].action;
+      in_reset(in);
+      return act;
+    }
+    prefix = true;
+  }
+
+  if (!prefix) {
+    in_reset(in);
+  }
+  return act;
+}
+
+static act_t in_key_normal(in_t* in, in_key_t key) {
+  act_t act = sp_zero;
+
+  if (key.code == in->leader && !key.ctrl && !key.alt) {
+    in->mode = IN_MODE_LEADER;
+    in->seq_len = 0;
+    return act;
+  }
+
+  if (!in_printable(key)) return act;
+
+  switch ((c8)key.code) {
+    case 'h': {
+      act.kind = ACT_CURSOR_MOVE;
+      act.move.dx = -1;
+    } break;
+    case 'j': {
+      act.kind = ACT_CURSOR_MOVE;
+      act.move.dy = 1;
+    } break;
+    case 'k': {
+      act.kind = ACT_CURSOR_MOVE;
+      act.move.dy = -1;
+    } break;
+    case 'l': {
+      act.kind = ACT_CURSOR_MOVE;
+      act.move.dx = 1;
+    } break;
+  }
+  return act;
+}
+
+act_t in_key(in_t* in, in_key_t key, bool pick_open) {
+  if (pick_open) {
+    in_reset(in);
+    return in_key_pick(key);
+  }
+
+  switch (in->mode) {
+    case IN_MODE_NORMAL: {
+      return in_key_normal(in, key);
+    }
+    case IN_MODE_LEADER: {
+      return in_key_leader(in, key);
+    }
+  }
+  return sp_zero_s(act_t);
+}

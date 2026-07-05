@@ -1,0 +1,28 @@
+#ifndef ACTION_H
+#define ACTION_H
+
+#include "sp.h"
+
+typedef enum {
+  ACT_NONE,
+  ACT_CURSOR_MOVE,
+  ACT_SCROLL,
+  ACT_PICK_FILES,
+  ACT_PICK_NEXT,
+  ACT_PICK_PREV,
+  ACT_PICK_TEXT,
+  ACT_PICK_BACKSPACE,
+  ACT_PICK_CONFIRM,
+  ACT_PICK_CANCEL,
+} act_kind_t;
+
+typedef struct {
+  act_kind_t kind;
+  union {
+    struct { s32 dx; s32 dy; } move;
+    struct { s32 lines; } scroll;
+    c8 ch;
+  };
+} act_t;
+
+#endif

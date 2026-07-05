@@ -117,6 +117,7 @@ void dbg_init(dbg_t* dbg, sp_mem_t mem, sp_intern_t* intern) {
   dbg->files = sp_da_new(mem, dbg_file_t);
   dbg->watches = sp_da_new(mem, dbg_watch_t);
   dbg->breakpoints = sp_da_new(mem, dbg_breakpoint_t);
+  pick_init(&dbg->pick, mem);
 
   dbg_add_file(dbg, sp_str_lit("socket.c"), dbg_source_socket);
   dbg_add_file(dbg, sp_str_lit("proto.c"), dbg_source_proto);
@@ -166,6 +167,91 @@ dbg_breakpoint_t* dbg_find_breakpoint(dbg_t* dbg, u32 file, u32 line) {
     }
   }
   return SP_NULLPTR;
+}
+
+static u32 dbg_num_lines(dbg_t* dbg) {
+  return (u32)sp_da_size(dbg_active_file(dbg)->hl.lines);
+}
+
+static void dbg_follow_cursor(dbg_t* dbg) {
+  if (!dbg->view_lines) return;
+  if (dbg->cursor.line < dbg->scroll) {
+    dbg->scroll = dbg->cursor.line;
+  }
+  else if (dbg->cursor.line >= dbg->scroll + dbg->view_lines) {
+    dbg->scroll = dbg->cursor.line - dbg->view_lines + 1;
+  }
+}
+
+void dbg_apply(dbg_t* dbg, act_t action) {
+  switch (action.kind) {
+    case ACT_NONE: {
+    } break;
+    case ACT_CURSOR_MOVE: {
+      u32 num_lines = dbg_num_lines(dbg);
+      if (!num_lines) break;
+      s32 line = sp_clamp((s32)dbg->cursor.line + action.move.dy, 0, (s32)num_lines - 1);
+      dbg->cursor.line = (u32)line;
+      u32 len = dbg_line_len(dbg, dbg->cursor.line);
+      s32 max_col = len ? (s32)len - 1 : 0;
+      s32 col = sp_clamp((s32)dbg->cursor.col + action.move.dx, 0, max_col);
+      dbg->cursor.col = (u32)col;
+      dbg_follow_cursor(dbg);
+    } break;
+    case ACT_SCROLL: {
+      u32 num_lines = dbg_num_lines(dbg);
+      u32 max_scroll = num_lines ? num_lines - 1 : 0;
+      if (dbg->view_lines) {
+        max_scroll = num_lines > dbg->view_lines ? num_lines - dbg->view_lines : 0;
+      }
+      s32 scroll = sp_clamp((s32)dbg->scroll + action.scroll.lines, 0, (s32)max_scroll);
+      dbg->scroll = (u32)scroll;
+    } break;
+    case ACT_PICK_FILES: {
+      pick_open(&dbg->pick);
+      sp_da_for(dbg->files, it) {
+        pick_add(&dbg->pick, (pick_entry_t) {
+          .label = dbg->files[it].name,
+          .preview = dbg->files[it].text,
+          .data = (u64)it,
+        });
+      }
+    } break;
+    case ACT_PICK_NEXT: {
+      pick_next(&dbg->pick);
+    } break;
+    case ACT_PICK_PREV: {
+      pick_prev(&dbg->pick);
+    } break;
+    case ACT_PICK_TEXT: {
+      pick_text(&dbg->pick, action.ch);
+    } break;
+    case ACT_PICK_BACKSPACE: {
+      pick_backspace(&dbg->pick);
+    } break;
+    case ACT_PICK_CONFIRM: {
+      pick_entry_t* entry = pick_selected(&dbg->pick);
+      if (!entry) break;
+      dbg_open_file(dbg, (u32)entry->data);
+      pick_close(&dbg->pick);
+    } break;
+    case ACT_PICK_CANCEL: {
+      pick_close(&dbg->pick);
+    } break;
+  }
+}
+
+void dbg_open_file(dbg_t* dbg, u32 file) {
+  if (file >= sp_da_size(dbg->files)) return;
+  dbg->active_file = file;
+  dbg->cursor = sp_zero_s(dbg_cursor_t);
+  dbg->scroll = 0;
+}
+
+u32 dbg_line_len(dbg_t* dbg, u32 line) {
+  dbg_file_t* file = dbg_active_file(dbg);
+  if (line >= sp_da_size(file->hl.lines)) return 0;
+  return file->hl.lines[line].text.len;
 }
 
 void dbg_toggle_breakpoint(dbg_t* dbg, u32 file, u32 line) {

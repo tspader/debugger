@@ -2,6 +2,9 @@ add_executable(dbg
   main.c
   model.c
   ui.c
+  input.c
+  pick.c
+  script.c
   render_clay_sdl3.c
   hl.c
   intern/intern.c
