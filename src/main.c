@@ -68,7 +68,10 @@ static bool app_key_from_sdl(SDL_KeyboardEvent* event, in_key_t* key) {
 }
 
 static void app_feed_key(app_t* app, in_key_t key) {
-  act_t act = in_key(&app->in, key, app->dbg.pick.open);
+  in_focus_t focus = IN_FOCUS_NORMAL;
+  if (app->dbg.pick.open) focus = IN_FOCUS_PICK;
+  else if (app->dbg.edit.open) focus = IN_FOCUS_EDIT;
+  act_t act = in_key(&app->in, key, focus);
   dbg_apply(&app->dbg, act);
 }
 
@@ -185,6 +188,8 @@ s32 run(s32 num_args, const c8** args) {
         app_feed_key(app, key);
       }
     }
+
+    dbg_poll(&app->dbg);
 
     f32 mouse_x = 0;
     f32 mouse_y = 0;

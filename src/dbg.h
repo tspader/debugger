@@ -5,6 +5,7 @@
 #include "hl.h"
 #include "action.h"
 #include "pick.h"
+#include "bk.h"
 
 typedef struct {
   sp_str_t name;
@@ -18,6 +19,7 @@ typedef struct {
   u32 line;
   sp_str_t condition;
   u32 hit_count;
+  u32 bk_id;
 } dbg_breakpoint_t;
 
 typedef struct {
@@ -44,6 +46,11 @@ typedef struct {
 } dbg_cursor_t;
 
 typedef struct {
+  bool open;
+  sp_da(c8) text;
+} dbg_edit_t;
+
+typedef struct {
   sp_mem_t mem;
   sp_intern_t* intern;
   hl_t hl;
@@ -61,15 +68,24 @@ typedef struct {
   sp_str_t root;
   sp_da(sp_str_t) paths;
   sp_str_ht(dbg_preview_t) previews;
+  bk_t* bk;
+  sp_str_t loaded_binary;
+  sp_str_t args;
+  dbg_edit_t edit;
 } dbg_t;
 
 void              dbg_init(dbg_t* dbg, sp_mem_t mem, sp_intern_t* intern);
 dbg_file_t*       dbg_active_file(dbg_t* dbg);
 dbg_breakpoint_t* dbg_find_breakpoint(dbg_t* dbg, u32 file, u32 line);
 void              dbg_toggle_breakpoint(dbg_t* dbg, u32 file, u32 line);
+void              dbg_breakpoint_set_active(dbg_t* dbg, u32 index, bool active);
+void              dbg_run(dbg_t* dbg);
+void              dbg_poll(dbg_t* dbg);
 void              dbg_apply(dbg_t* dbg, act_t action);
 void              dbg_open_file(dbg_t* dbg, u32 file);
 void              dbg_open_path(dbg_t* dbg, sp_str_t path);
+void              dbg_close_file(dbg_t* dbg, u32 file);
+void              dbg_set_binary(dbg_t* dbg, sp_str_t path);
 void              dbg_scan(dbg_t* dbg, bool binaries);
 hl_source_t*      dbg_preview_path(dbg_t* dbg, sp_str_t path);
 sp_str_t          dbg_display_path(dbg_t* dbg, sp_str_t path);

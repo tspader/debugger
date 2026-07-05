@@ -5,6 +5,7 @@ typedef enum {
   UI_HIT_TAB,
   UI_HIT_GUTTER,
   UI_HIT_BP_TOGGLE,
+  UI_HIT_ARGS,
 } ui_hit_kind_t;
 
 static const struct {
@@ -131,7 +132,10 @@ static void ui_handle_hit(Clay_ElementId id, Clay_PointerData pointer, void* use
       dbg_toggle_breakpoint(ui_dbg, ui_dbg->active_file, index);
     } break;
     case UI_HIT_BP_TOGGLE: {
-      ui_dbg->breakpoints[index].active = !ui_dbg->breakpoints[index].active;
+      dbg_breakpoint_set_active(ui_dbg, index, !ui_dbg->breakpoints[index].active);
+    } break;
+    case UI_HIT_ARGS: {
+      dbg_apply(ui_dbg, (act_t) { .kind = ACT_ARGS_EDIT });
     } break;
   }
 }
@@ -343,22 +347,24 @@ static void ui_source(dbg_t* dbg) {
     .clip = { .horizontal = true, .vertical = true, .childOffset = { 0, -scroll } },
   }) {
     dbg_file_t* file = dbg_active_file(dbg);
-    u32 num_lines = (u32)sp_da_size(file->hl.lines);
+    if (file) {
+      u32 num_lines = (u32)sp_da_size(file->hl.lines);
 
-    hl_range_t range = hl_visible((hl_viewport_t) {
-      .scroll = scroll,
-      .height = source_data.boundingBox.height,
-      .line_height = UI_LINE_HEIGHT,
-      .padding = 6,
-      .num_lines = num_lines,
-      .overscan = 4,
-    });
+      hl_range_t range = hl_visible((hl_viewport_t) {
+        .scroll = scroll,
+        .height = source_data.boundingBox.height,
+        .line_height = UI_LINE_HEIGHT,
+        .padding = 6,
+        .num_lines = num_lines,
+        .overscan = 4,
+      });
 
-    ui_spacer(range.first * UI_LINE_HEIGHT);
-    sp_for_range(it, range.first, range.first + range.count) {
-      ui_source_line(dbg, &file->hl.lines[it], it + 1);
+      ui_spacer(range.first * UI_LINE_HEIGHT);
+      sp_for_range(it, range.first, range.first + range.count) {
+        ui_source_line(dbg, &file->hl.lines[it], it + 1);
+      }
+      ui_spacer((num_lines - (range.first + range.count)) * UI_LINE_HEIGHT);
     }
-    ui_spacer((num_lines - (range.first + range.count)) * UI_LINE_HEIGHT);
   }
 }
 
@@ -689,6 +695,39 @@ static void ui_session(dbg_t* dbg) {
     }) {
       ui_cell(CLAY_SIZING_PERCENT(0.24f), sp_str_lit("Executable"), ui_theme.fg.muted, UI_FONT_UI);
       ui_cell(CLAY_SIZING_GROW(0), dbg_display_path(dbg, dbg->binary), ui_theme.fg.code, UI_FONT_CODE);
+    }
+
+    CLAY(CLAY_ID("SessionArgs"), {
+      .layout = {
+        .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(UI_ROW_HEIGHT) },
+      },
+      .backgroundColor = Clay_Hovered() ? ui_theme.bg.hover : ui_theme.transparent,
+      .border = { .color = ui_theme.border.subtle, .width = { .bottom = 1 } },
+    }) {
+      Clay_OnHover(ui_handle_hit, ui_hit(UI_HIT_ARGS, 0));
+      ui_cell(CLAY_SIZING_PERCENT(0.24f), sp_str_lit("Arguments"), ui_theme.fg.muted, UI_FONT_UI);
+      if (dbg->edit.open) {
+        CLAY(CLAY_ID("SessionArgsEdit"), {
+          .layout = {
+            .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0) },
+            .padding = { 10, 10, 0, 0 },
+            .childAlignment = { .y = CLAY_ALIGN_Y_CENTER },
+          },
+          .clip = { .horizontal = true },
+        }) {
+          sp_str_t text = { .data = dbg->edit.text, .len = (u32)sp_da_size(dbg->edit.text) };
+          if (!sp_str_empty(text)) {
+            ui_code_text(text, ui_theme.fg.strong);
+          }
+          CLAY_AUTO_ID({
+            .layout = { .sizing = { CLAY_SIZING_FIXED(8), CLAY_SIZING_FIXED(16) } },
+            .backgroundColor = ui_theme.edit.cursor_bg,
+          });
+        }
+      }
+      else {
+        ui_cell(CLAY_SIZING_GROW(0), dbg->args, ui_theme.fg.code, UI_FONT_CODE);
+      }
     }
   }
 }

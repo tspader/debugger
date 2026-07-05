@@ -121,6 +121,7 @@ void dbg_init(dbg_t* dbg, sp_mem_t mem, sp_intern_t* intern) {
   dbg->breakpoints = sp_da_new(mem, dbg_breakpoint_t);
   pick_init(&dbg->pick, mem);
   dbg->paths = sp_da_new(mem, sp_str_t);
+  dbg->edit.text = sp_da_new(mem, c8);
   sp_str_ht_init(mem, dbg->previews);
   dbg->binary = sp_str_lit("/home/spader/source/proto/build/bin/server");
   dbg->root = sp_fs_get_cwd(mem);
@@ -131,37 +132,11 @@ void dbg_init(dbg_t* dbg, sp_mem_t mem, sp_intern_t* intern) {
 
   dbg->active_file = 0;
   dbg->current_file = 0;
-  dbg->current_line = 37;
-
-  dbg_add_watch(dbg, sp_str_lit("addr"), sp_str_lit("sp_sys_ipv4_t"), sp_str_lit("{ .octets = { 127, 0, 0, 1 }, .port = 52428 }"));
-  dbg_add_watch(dbg, sp_str_lit("dial"), sp_str_lit("sp_sys_ipv4_t"), sp_str_lit("{ .octets = { 127, 0, 0, 1 }, .port = 52428 }"));
-  dbg_add_watch(dbg, sp_str_lit("listener"), sp_str_lit("sp_sys_socket_t"), sp_str_lit("-3689348814741910324"));
-  dbg_add_watch(dbg, sp_str_lit("client"), sp_str_lit("sp_sys_socket_t"), sp_str_lit("-3689348814741910324"));
-  dbg_add_watch(dbg, sp_str_lit("port"), sp_str_lit("u16"), sp_str_lit("52428"));
-  dbg_add_watch(dbg, sp_str_lit("utest_result"), sp_str_lit("s32*"), sp_str_lit("0x000000c84eafeac4 {0}"));
-
-  sp_da_push(dbg->breakpoints, ((dbg_breakpoint_t) {
-    .active = true,
-    .file = 0,
-    .line = 37,
-    .hit_count = 1,
-  }));
-  sp_da_push(dbg->breakpoints, ((dbg_breakpoint_t) {
-    .active = true,
-    .file = 0,
-    .line = 18,
-    .condition = sp_str_lit("port != 0"),
-    .hit_count = 3,
-  }));
-  sp_da_push(dbg->breakpoints, ((dbg_breakpoint_t) {
-    .active = false,
-    .file = 1,
-    .line = 8,
-    .condition = sp_str_lit("frame->len > PROTO_MAX_FRAME"),
-  }));
+  dbg->current_line = 0;
 }
 
 dbg_file_t* dbg_active_file(dbg_t* dbg) {
+  if (dbg->active_file >= sp_da_size(dbg->files)) return SP_NULLPTR;
   return &dbg->files[dbg->active_file];
 }
 
@@ -336,7 +311,9 @@ hl_source_t* dbg_preview_path(dbg_t* dbg, sp_str_t path) {
 }
 
 static u32 dbg_num_lines(dbg_t* dbg) {
-  return (u32)sp_da_size(dbg_active_file(dbg)->hl.lines);
+  dbg_file_t* file = dbg_active_file(dbg);
+  if (!file) return 0;
+  return (u32)sp_da_size(file->hl.lines);
 }
 
 static void dbg_follow_cursor(dbg_t* dbg) {
@@ -372,6 +349,50 @@ void dbg_apply(dbg_t* dbg, act_t action) {
       }
       s32 scroll = sp_clamp((s32)dbg->scroll + action.scroll.lines, 0, (s32)max_scroll);
       dbg->scroll = (u32)scroll;
+    } break;
+    case ACT_BP_TOGGLE: {
+      if (sp_da_empty(dbg->files)) break;
+      dbg_toggle_breakpoint(dbg, dbg->active_file, dbg->cursor.line + 1);
+    } break;
+    case ACT_RUN: {
+      dbg_run(dbg);
+    } break;
+    case ACT_NEXT: {
+      if (dbg->bk) bk_next(dbg->bk);
+    } break;
+    case ACT_CONTINUE: {
+      if (dbg->bk) bk_continue(dbg->bk);
+    } break;
+    case ACT_FILE_CLOSE: {
+      dbg_close_file(dbg, dbg->active_file);
+    } break;
+    case ACT_ARGS_EDIT: {
+      dbg->edit.open = true;
+      sp_da_clear(dbg->edit.text);
+      sp_for(it, dbg->args.len) {
+        sp_da_push(dbg->edit.text, dbg->args.data[it]);
+      }
+    } break;
+    case ACT_EDIT_TEXT: {
+      if (!dbg->edit.open) break;
+      sp_da_push(dbg->edit.text, action.ch);
+    } break;
+    case ACT_EDIT_BACKSPACE: {
+      if (!dbg->edit.open) break;
+      if (!sp_da_empty(dbg->edit.text)) {
+        sp_da_pop(dbg->edit.text);
+      }
+    } break;
+    case ACT_EDIT_CONFIRM: {
+      if (!dbg->edit.open) break;
+      dbg->args = sp_str_copy(dbg->mem, (sp_str_t) {
+        .data = dbg->edit.text,
+        .len = (u32)sp_da_size(dbg->edit.text),
+      });
+      dbg->edit.open = false;
+    } break;
+    case ACT_EDIT_CANCEL: {
+      dbg->edit.open = false;
     } break;
     case ACT_PICK_FILES: {
       pick_open(&dbg->pick);
@@ -414,7 +435,7 @@ void dbg_apply(dbg_t* dbg, act_t action) {
           dbg_open_path(dbg, dbg->paths[dbg_pick_index(entry->data)]);
         } break;
         case DBG_PICK_BINARY: {
-          dbg->binary = dbg_full_path(dbg, dbg->mem, dbg->paths[dbg_pick_index(entry->data)]);
+          dbg_set_binary(dbg, dbg_full_path(dbg, dbg->mem, dbg->paths[dbg_pick_index(entry->data)]));
         } break;
       }
       pick_close(&dbg->pick);
@@ -432,25 +453,224 @@ void dbg_open_file(dbg_t* dbg, u32 file) {
   dbg->scroll = 0;
 }
 
+void dbg_close_file(dbg_t* dbg, u32 file) {
+  if (file >= sp_da_size(dbg->files)) return;
+
+  u64 it = sp_da_size(dbg->breakpoints);
+  while (it--) {
+    dbg_breakpoint_t* bp = &dbg->breakpoints[it];
+    if (bp->file == file) {
+      if (dbg->bk && bp->bk_id) {
+        bk_bp_remove(dbg->bk, bp->bk_id);
+      }
+      u64 remaining = sp_da_size(dbg->breakpoints) - it - 1;
+      sp_mem_move(bp, bp + 1, remaining * sizeof(dbg_breakpoint_t));
+      sp_da_pop(dbg->breakpoints);
+    }
+    else if (bp->file > file) {
+      bp->file--;
+    }
+  }
+
+  dbg_file_t* slot = &dbg->files[file];
+  u64 remaining = sp_da_size(dbg->files) - file - 1;
+  sp_mem_move(slot, slot + 1, remaining * sizeof(dbg_file_t));
+  sp_da_pop(dbg->files);
+
+  if (dbg->current_line) {
+    if (dbg->current_file == file) {
+      dbg->current_line = 0;
+    }
+    else if (dbg->current_file > file) {
+      dbg->current_file--;
+    }
+  }
+
+  u32 num_files = (u32)sp_da_size(dbg->files);
+  if (dbg->active_file > file) {
+    dbg->active_file--;
+  }
+  else if (dbg->active_file == file) {
+    dbg->active_file = 0;
+    dbg->cursor = sp_zero_s(dbg_cursor_t);
+    dbg->scroll = 0;
+    if (num_files) {
+      dbg_open_file(dbg, sp_min(file, num_files - 1));
+    }
+  }
+}
+
+void dbg_set_binary(dbg_t* dbg, sp_str_t path) {
+  if (dbg->bk) {
+    bk_kill(dbg->bk);
+  }
+  sp_da_clear(dbg->breakpoints);
+  sp_da_clear(dbg->watches);
+  dbg->current_line = 0;
+  dbg->binary = path;
+  dbg->loaded_binary = sp_zero_s(sp_str_t);
+}
+
 u32 dbg_line_len(dbg_t* dbg, u32 line) {
   dbg_file_t* file = dbg_active_file(dbg);
+  if (!file) return 0;
   if (line >= sp_da_size(file->hl.lines)) return 0;
   return file->hl.lines[line].text.len;
+}
+
+static u32 dbg_bk_bp_add(dbg_t* dbg, dbg_breakpoint_t* bp) {
+  if (!dbg->bk) return 0;
+
+  sp_mem_arena_marker_t marker = sp_mem_begin_scratch();
+  u32 id = bk_bp_add(dbg->bk, sp_str_to_cstr(sp_mem_get_scratch(), dbg->files[bp->file].path), bp->line);
+  sp_mem_end_scratch(marker);
+
+  if (id && !bp->active) {
+    bk_bp_enable(dbg->bk, id, false);
+  }
+  return id;
 }
 
 void dbg_toggle_breakpoint(dbg_t* dbg, u32 file, u32 line) {
   sp_da_for(dbg->breakpoints, it) {
     dbg_breakpoint_t* bp = &dbg->breakpoints[it];
     if (bp->file == file && bp->line == line) {
+      if (dbg->bk && bp->bk_id) {
+        bk_bp_remove(dbg->bk, bp->bk_id);
+      }
       u64 remaining = sp_da_size(dbg->breakpoints) - it - 1;
       sp_mem_move(bp, bp + 1, remaining * sizeof(dbg_breakpoint_t));
       sp_da_pop(dbg->breakpoints);
       return;
     }
   }
-  sp_da_push(dbg->breakpoints, ((dbg_breakpoint_t) {
+  dbg_breakpoint_t bp = {
     .active = true,
     .file = file,
     .line = line,
-  }));
+  };
+  bp.bk_id = dbg_bk_bp_add(dbg, &bp);
+  sp_da_push(dbg->breakpoints, bp);
+}
+
+void dbg_breakpoint_set_active(dbg_t* dbg, u32 index, bool active) {
+  if (index >= sp_da_size(dbg->breakpoints)) return;
+  dbg_breakpoint_t* bp = &dbg->breakpoints[index];
+  bp->active = active;
+  if (dbg->bk && bp->bk_id) {
+    bk_bp_enable(dbg->bk, bp->bk_id, active);
+  }
+}
+
+void dbg_run(dbg_t* dbg) {
+  if (!dbg->bk) {
+    dbg->bk = bk_new();
+    if (!dbg->bk) {
+      sp_log_err("could not create debugger");
+      return;
+    }
+  }
+
+  bk_state_t state = bk_state(dbg->bk);
+  if (state == BK_STATE_RUNNING || state == BK_STATE_STOPPED) {
+    bk_kill(dbg->bk);
+  }
+
+  if (!sp_str_equal(dbg->loaded_binary, dbg->binary)) {
+    sp_mem_arena_marker_t marker = sp_mem_begin_scratch();
+    bool loaded = bk_load(dbg->bk, sp_str_to_cstr(sp_mem_get_scratch(), dbg->binary));
+    sp_mem_end_scratch(marker);
+
+    if (!loaded) {
+      sp_log_err("could not load {}", sp_fmt_str(dbg->binary));
+      return;
+    }
+    dbg->loaded_binary = dbg->binary;
+    sp_da_for(dbg->breakpoints, it) {
+      dbg->breakpoints[it].bk_id = 0;
+    }
+  }
+
+  sp_da_for(dbg->breakpoints, it) {
+    dbg_breakpoint_t* bp = &dbg->breakpoints[it];
+    if (!bp->bk_id) {
+      bp->bk_id = dbg_bk_bp_add(dbg, bp);
+    }
+  }
+
+  sp_mem_arena_marker_t marker = sp_mem_begin_scratch();
+  sp_mem_t scratch = sp_mem_get_scratch();
+
+  sp_da(sp_str_t) parts = sp_str_split_c8(scratch, dbg->args, ' ');
+  const c8** argv = sp_alloc_n(scratch, const c8*, sp_da_size(parts) + 1);
+  u32 num_args = 0;
+  sp_da_for(parts, it) {
+    if (sp_str_empty(parts[it])) continue;
+    argv[num_args++] = sp_str_to_cstr(scratch, parts[it]);
+  }
+  argv[num_args] = SP_NULLPTR;
+
+  bool launched = bk_launch(dbg->bk, argv);
+  sp_mem_end_scratch(marker);
+
+  if (!launched) {
+    sp_log_err("could not launch {}", sp_fmt_str(dbg->binary));
+    return;
+  }
+  dbg->current_line = 0;
+  sp_da_clear(dbg->watches);
+}
+
+static void dbg_on_stop(dbg_t* dbg) {
+  sp_str_t path = sp_cstr_as_str(bk_stop_file(dbg->bk));
+  u32 line = bk_stop_line(dbg->bk);
+
+  if (!sp_str_empty(path) && line) {
+    bool found = false;
+    sp_da_for(dbg->files, it) {
+      if (sp_str_equal(dbg->files[it].path, path)) {
+        dbg_open_file(dbg, (u32)it);
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      dbg_open_path(dbg, sp_str_copy(dbg->mem, path));
+    }
+    dbg->current_file = dbg->active_file;
+    dbg->current_line = line;
+    dbg->cursor.line = line - 1;
+    dbg->cursor.col = 0;
+    dbg_follow_cursor(dbg);
+  }
+
+  sp_da_clear(dbg->watches);
+  sp_for(it, bk_num_locals(dbg->bk)) {
+    bk_var_t var = bk_local(dbg->bk, it);
+    dbg_add_watch(dbg,
+      sp_str_copy(dbg->mem, sp_cstr_as_str(var.name)),
+      sp_str_copy(dbg->mem, sp_cstr_as_str(var.type)),
+      sp_str_copy(dbg->mem, sp_cstr_as_str(var.value)));
+  }
+
+  sp_da_for(dbg->breakpoints, it) {
+    dbg_breakpoint_t* bp = &dbg->breakpoints[it];
+    if (bp->bk_id) {
+      bp->hit_count = bk_bp_hits(dbg->bk, bp->bk_id);
+    }
+  }
+}
+
+void dbg_poll(dbg_t* dbg) {
+  if (!dbg->bk) return;
+
+  bk_state_t before = bk_state(dbg->bk);
+  bool stopped = bk_poll(dbg->bk);
+  if (stopped) {
+    dbg_on_stop(dbg);
+  }
+  else if (bk_state(dbg->bk) == BK_STATE_EXITED && before != BK_STATE_EXITED) {
+    dbg->current_line = 0;
+    sp_da_clear(dbg->watches);
+  }
 }

@@ -54,7 +54,10 @@ void feed_keys(s32* utest_result, dbg_t* dbg, in_t* in, const c8* keys) {
   ASSERT_TRUE(script_parse(&script, tc.mem, sp_cstr_as_str(keys)));
   in_key_t key = sp_zero;
   while (script_next(&script, &key)) {
-    act_t act = in_key(in, key, dbg->pick.open);
+    in_focus_t focus = IN_FOCUS_NORMAL;
+    if (dbg->pick.open) focus = IN_FOCUS_PICK;
+    else if (dbg->edit.open) focus = IN_FOCUS_EDIT;
+    act_t act = in_key(in, key, focus);
     dbg_apply(dbg, act);
   }
 }
@@ -653,6 +656,280 @@ UTEST_F(dbg, pick_data_round_trip) {
   u64 data = dbg_pick_data(DBG_PICK_PATH, 7);
   EXPECT_EQ(dbg_pick_kind(data), DBG_PICK_PATH);
   EXPECT_EQ(dbg_pick_index(data), 7u);
+}
+
+UTEST_F(dbg, b_toggles_breakpoint_at_cursor) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+
+  in_t in = sp_zero;
+  in_init(&in);
+
+  feed_keys(&ur, &dbg, &in, "jjb");
+  ASSERT_EQ(sp_da_size(dbg.breakpoints), 1u);
+  EXPECT_EQ(dbg.breakpoints[0].file, 0u);
+  EXPECT_EQ(dbg.breakpoints[0].line, 3u);
+  EXPECT_TRUE(dbg.breakpoints[0].active);
+
+  feed_keys(&ur, &dbg, &in, "b");
+  EXPECT_EQ(sp_da_size(dbg.breakpoints), 0u);
+}
+
+UTEST_F(dbg, bp_toggle_tracks_file_and_cursor) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+
+  in_t in = sp_zero;
+  in_init(&in);
+
+  feed_keys(&ur, &dbg, &in, "b<space>fbproto<cr>jb");
+  ASSERT_EQ(sp_da_size(dbg.breakpoints), 2u);
+  EXPECT_EQ(dbg.breakpoints[0].file, 0u);
+  EXPECT_EQ(dbg.breakpoints[0].line, 1u);
+  EXPECT_EQ(dbg.breakpoints[1].file, 1u);
+  EXPECT_EQ(dbg.breakpoints[1].line, 2u);
+}
+
+UTEST_F(dbg, breakpoint_set_active) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+
+  dbg_toggle_breakpoint(&dbg, 0, 5);
+  dbg_breakpoint_set_active(&dbg, 0, false);
+  EXPECT_FALSE(dbg.breakpoints[0].active);
+  dbg_breakpoint_set_active(&dbg, 0, true);
+  EXPECT_TRUE(dbg.breakpoints[0].active);
+  dbg_breakpoint_set_active(&dbg, 7, false);
+}
+
+UTEST_F(dbg, run_with_missing_binary_is_harmless) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+  dbg.binary = sp_str_lit("/does/not/exist");
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_RUN });
+  dbg_poll(&dbg);
+
+  ASSERT_NE(dbg.bk, SP_NULLPTR);
+  EXPECT_EQ(bk_state(dbg.bk), BK_STATE_IDLE);
+  bk_free(dbg.bk);
+}
+
+#define DBG_FIXTURE_BP_LINE 11
+
+static dbg_watch_t* find_watch(dbg_t* dbg, const c8* name) {
+  sp_da_for(dbg->watches, it) {
+    if (sp_str_equal(dbg->watches[it].name, sp_cstr_as_str(name))) {
+      return &dbg->watches[it];
+    }
+  }
+  return SP_NULLPTR;
+}
+
+static bool poll_until(dbg_t* dbg, bk_state_t state) {
+  sp_for(it, 1000) {
+    dbg_poll(dbg);
+    if (bk_state(dbg->bk) == state) return true;
+    sp_os_sleep_ms(10);
+  }
+  return false;
+}
+
+UTEST_F(dbg, lldb_run_stops_at_breakpoint_with_locals) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+  dbg.binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
+
+  dbg_open_path(&dbg, sp_str_lit(DBG_TEST_FIXTURE_SRC));
+  u32 file = dbg.active_file;
+  dbg_toggle_breakpoint(&dbg, file, DBG_FIXTURE_BP_LINE);
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_RUN });
+  ASSERT_NE(dbg.bk, SP_NULLPTR);
+  ASSERT_TRUE(poll_until(&dbg, BK_STATE_STOPPED));
+
+  EXPECT_EQ(dbg.current_file, file);
+  EXPECT_EQ(dbg.current_line, (u32)DBG_FIXTURE_BP_LINE);
+  EXPECT_EQ(dbg.cursor.line, (u32)DBG_FIXTURE_BP_LINE - 1);
+  EXPECT_EQ(dbg.breakpoints[0].hit_count, 1u);
+
+  dbg_watch_t* x = find_watch(&dbg, "x");
+  ASSERT_NE(x, SP_NULLPTR);
+  EXPECT_STREQ("3", sp_str_to_cstr(tc.mem, x->value));
+  EXPECT_STREQ("int", sp_str_to_cstr(tc.mem, x->type));
+
+  dbg_watch_t* y = find_watch(&dbg, "y");
+  ASSERT_NE(y, SP_NULLPTR);
+  EXPECT_STREQ("4", sp_str_to_cstr(tc.mem, y->value));
+
+  bk_free(dbg.bk);
+}
+
+UTEST_F(dbg, close_buffer_shifts_state) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+
+  in_t in = sp_zero;
+  in_init(&in);
+
+  dbg_toggle_breakpoint(&dbg, 0, 5);
+  dbg_toggle_breakpoint(&dbg, 1, 8);
+  dbg_toggle_breakpoint(&dbg, 2, 2);
+
+  feed_keys(&ur, &dbg, &in, "<space>fd");
+
+  EXPECT_EQ(sp_da_size(dbg.files), 2u);
+  EXPECT_STREQ("proto.c", sp_str_to_cstr(tc.mem, dbg_active_file(&dbg)->name));
+  ASSERT_EQ(sp_da_size(dbg.breakpoints), 2u);
+  EXPECT_EQ(dbg.breakpoints[0].file, 0u);
+  EXPECT_EQ(dbg.breakpoints[0].line, 8u);
+  EXPECT_EQ(dbg.breakpoints[1].file, 1u);
+  EXPECT_EQ(dbg.breakpoints[1].line, 2u);
+}
+
+UTEST_F(dbg, close_all_buffers_is_harmless) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+
+  in_t in = sp_zero;
+  in_init(&in);
+
+  feed_keys(&ur, &dbg, &in, "<space>fd<space>fd<space>fd<space>fdjjb");
+  EXPECT_EQ(sp_da_size(dbg.files), 0u);
+  EXPECT_EQ(dbg_active_file(&dbg), SP_NULLPTR);
+  EXPECT_EQ(sp_da_size(dbg.breakpoints), 0u);
+}
+
+UTEST_F(dbg, set_binary_clears_breakpoints) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+
+  dbg_toggle_breakpoint(&dbg, 0, 5);
+  dbg_toggle_breakpoint(&dbg, 1, 8);
+  dbg.current_file = 0;
+  dbg.current_line = 5;
+
+  dbg_set_binary(&dbg, sp_str_lit("/bin/other"));
+
+  EXPECT_EQ(sp_da_size(dbg.breakpoints), 0u);
+  EXPECT_EQ(sp_da_size(dbg.watches), 0u);
+  EXPECT_EQ(dbg.current_line, 0u);
+  EXPECT_STREQ("/bin/other", sp_str_to_cstr(tc.mem, dbg.binary));
+}
+
+UTEST_F(dbg, args_edit_confirm_and_cancel) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_ARGS_EDIT });
+  EXPECT_TRUE(dbg.edit.open);
+  dbg_apply(&dbg, (act_t) { .kind = ACT_EDIT_TEXT, .ch = 'a' });
+  dbg_apply(&dbg, (act_t) { .kind = ACT_EDIT_TEXT, .ch = 'x' });
+  dbg_apply(&dbg, (act_t) { .kind = ACT_EDIT_BACKSPACE });
+  dbg_apply(&dbg, (act_t) { .kind = ACT_EDIT_TEXT, .ch = ' ' });
+  dbg_apply(&dbg, (act_t) { .kind = ACT_EDIT_TEXT, .ch = 'b' });
+  dbg_apply(&dbg, (act_t) { .kind = ACT_EDIT_CONFIRM });
+
+  EXPECT_FALSE(dbg.edit.open);
+  EXPECT_STREQ("a b", sp_str_to_cstr(tc.mem, dbg.args));
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_ARGS_EDIT });
+  dbg_apply(&dbg, (act_t) { .kind = ACT_EDIT_TEXT, .ch = 'z' });
+  dbg_apply(&dbg, (act_t) { .kind = ACT_EDIT_CANCEL });
+  EXPECT_STREQ("a b", sp_str_to_cstr(tc.mem, dbg.args));
+}
+
+UTEST_F(dbg, lldb_next_steps_over) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+  dbg.binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
+
+  dbg_open_path(&dbg, sp_str_lit(DBG_TEST_FIXTURE_SRC));
+  dbg_toggle_breakpoint(&dbg, dbg.active_file, DBG_FIXTURE_BP_LINE);
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_RUN });
+  ASSERT_TRUE(poll_until(&dbg, BK_STATE_STOPPED));
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_NEXT });
+  ASSERT_TRUE(poll_until(&dbg, BK_STATE_STOPPED));
+
+  EXPECT_EQ(dbg.current_line, (u32)DBG_FIXTURE_BP_LINE + 1);
+  dbg_watch_t* total = find_watch(&dbg, "total");
+  ASSERT_NE(total, SP_NULLPTR);
+  EXPECT_STREQ("7", sp_str_to_cstr(tc.mem, total->value));
+
+  bk_free(dbg.bk);
+}
+
+UTEST_F(dbg, lldb_continue_runs_to_exit) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+  dbg.binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
+
+  dbg_open_path(&dbg, sp_str_lit(DBG_TEST_FIXTURE_SRC));
+  dbg_toggle_breakpoint(&dbg, dbg.active_file, DBG_FIXTURE_BP_LINE);
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_RUN });
+  ASSERT_TRUE(poll_until(&dbg, BK_STATE_STOPPED));
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_CONTINUE });
+  ASSERT_TRUE(poll_until(&dbg, BK_STATE_EXITED));
+  EXPECT_EQ(dbg.current_line, 0u);
+
+  bk_free(dbg.bk);
+}
+
+UTEST_F(dbg, lldb_run_reruns_while_stopped) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+  dbg.binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
+
+  dbg_open_path(&dbg, sp_str_lit(DBG_TEST_FIXTURE_SRC));
+  dbg_toggle_breakpoint(&dbg, dbg.active_file, DBG_FIXTURE_BP_LINE);
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_RUN });
+  ASSERT_TRUE(poll_until(&dbg, BK_STATE_STOPPED));
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_RUN });
+  EXPECT_EQ(bk_state(dbg.bk), BK_STATE_RUNNING);
+  ASSERT_TRUE(poll_until(&dbg, BK_STATE_STOPPED));
+  EXPECT_EQ(dbg.current_line, (u32)DBG_FIXTURE_BP_LINE);
+
+  bk_free(dbg.bk);
+}
+
+UTEST_F(dbg, lldb_args_reach_process) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+  dbg.binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
+  dbg.args = sp_str_lit("alpha beta");
+
+  dbg_open_path(&dbg, sp_str_lit(DBG_TEST_FIXTURE_SRC));
+  dbg_toggle_breakpoint(&dbg, dbg.active_file, DBG_FIXTURE_BP_LINE);
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_RUN });
+  ASSERT_TRUE(poll_until(&dbg, BK_STATE_STOPPED));
+
+  dbg_watch_t* argc = find_watch(&dbg, "argc");
+  ASSERT_NE(argc, SP_NULLPTR);
+  EXPECT_STREQ("3", sp_str_to_cstr(tc.mem, argc->value));
+
+  bk_free(dbg.bk);
+}
+
+UTEST_F(dbg, lldb_run_without_breakpoints_exits) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+  dbg.binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_RUN });
+  ASSERT_NE(dbg.bk, SP_NULLPTR);
+  ASSERT_TRUE(poll_until(&dbg, BK_STATE_EXITED));
+
+  EXPECT_EQ(dbg.current_line, 0u);
+  EXPECT_EQ(sp_da_size(dbg.watches), 0u);
+
+  bk_free(dbg.bk);
 }
 
 UTEST_F(dbg, picker_entries_carry_file_payload) {

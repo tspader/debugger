@@ -9,6 +9,7 @@ static const in_binding_t in_bindings [] = {
   { "ff", ACT_PICK_PATHS },
   { "fb", ACT_PICK_FILES },
   { "fo", ACT_PICK_BINARIES },
+  { "fd", ACT_FILE_CLOSE },
 };
 
 void in_init(in_t* in) {
@@ -113,14 +114,49 @@ static act_t in_key_normal(in_t* in, in_key_t key) {
       act.kind = ACT_CURSOR_MOVE;
       act.move.dx = 1;
     } break;
+    case 'b': {
+      act.kind = ACT_BP_TOGGLE;
+    } break;
+    case 'r': {
+      act.kind = ACT_RUN;
+    } break;
+    case 'n': {
+      act.kind = ACT_NEXT;
+    } break;
+    case 'c': {
+      act.kind = ACT_CONTINUE;
+    } break;
   }
   return act;
 }
 
-act_t in_key(in_t* in, in_key_t key, bool pick_open) {
-  if (pick_open) {
+static act_t in_key_edit(in_key_t key) {
+  act_t act = sp_zero;
+
+  if (key.code == IN_KEY_ENTER) {
+    act.kind = ACT_EDIT_CONFIRM;
+  }
+  else if (key.code == IN_KEY_ESCAPE) {
+    act.kind = ACT_EDIT_CANCEL;
+  }
+  else if (key.code == IN_KEY_BACKSPACE) {
+    act.kind = ACT_EDIT_BACKSPACE;
+  }
+  else if (in_printable(key)) {
+    act.kind = ACT_EDIT_TEXT;
+    act.ch = (c8)key.code;
+  }
+  return act;
+}
+
+act_t in_key(in_t* in, in_key_t key, in_focus_t focus) {
+  if (focus == IN_FOCUS_PICK) {
     in_reset(in);
     return in_key_pick(key);
+  }
+  if (focus == IN_FOCUS_EDIT) {
+    in_reset(in);
+    return in_key_edit(key);
   }
 
   switch (in->mode) {

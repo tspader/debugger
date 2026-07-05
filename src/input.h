@@ -23,6 +23,12 @@ typedef enum {
   IN_MODE_LEADER,
 } in_mode_t;
 
+typedef enum {
+  IN_FOCUS_NORMAL,
+  IN_FOCUS_PICK,
+  IN_FOCUS_EDIT,
+} in_focus_t;
+
 #define IN_SEQ_CAP 8
 
 typedef struct {
@@ -33,6 +39,6 @@ typedef struct {
 } in_t;
 
 void  in_init(in_t* in);
-act_t in_key(in_t* in, in_key_t key, bool pick_open);
+act_t in_key(in_t* in, in_key_t key, in_focus_t focus);
 
 #endif

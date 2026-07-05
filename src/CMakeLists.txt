@@ -7,6 +7,7 @@ add_executable(dbg
   script.c
   render_clay_sdl3.c
   hl.c
+  bk.cpp
   intern/intern.c
 )
 
@@ -21,5 +22,6 @@ target_link_libraries(dbg PRIVATE
   SDL3_ttf::SDL3_ttf-static
   ${TREE_SITTER_LIB}
   ${TREE_SITTER_C_LIB}
+  ${LLDB_LIB}
   m
 )

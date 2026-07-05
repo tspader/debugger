@@ -10,6 +10,7 @@ typedef struct {
 typedef struct {
   const c8* keys;
   bool pick_open;
+  bool edit_open;
   in_expect_t expect [IN_TEST_MAX_KEYS];
 } in_test_t;
 
@@ -22,12 +23,15 @@ void run_in_test(s32* utest_result, in_test_t t) {
   script_t script = sp_zero;
   ASSERT_TRUE(script_parse(&script, tmem, sp_cstr_as_str(t.keys)));
 
-  bool open = t.pick_open;
+  in_focus_t focus = IN_FOCUS_NORMAL;
+  if (t.pick_open) focus = IN_FOCUS_PICK;
+  else if (t.edit_open) focus = IN_FOCUS_EDIT;
+
   u32 it = 0;
   in_key_t key = sp_zero;
   while (script_next(&script, &key)) {
     ASSERT_LT(it, (u32)IN_TEST_MAX_KEYS);
-    act_t act = in_key(&in, key, open);
+    act_t act = in_key(&in, key, focus);
     in_expect_t* expect = &t.expect[it];
     EXPECT_EQ_MSG((u32)expect->kind, (u32)act.kind, t.keys);
 
@@ -36,40 +40,26 @@ void run_in_test(s32* utest_result, in_test_t t) {
         EXPECT_EQ_MSG(expect->dx, act.move.dx, t.keys);
         EXPECT_EQ_MSG(expect->dy, act.move.dy, t.keys);
       } break;
-      case ACT_PICK_TEXT: {
+      case ACT_PICK_TEXT:
+      case ACT_EDIT_TEXT: {
         EXPECT_EQ_MSG(expect->ch, act.ch, t.keys);
       } break;
-      case ACT_NONE:
-      case ACT_SCROLL:
-      case ACT_PICK_FILES:
-      case ACT_PICK_PATHS:
-      case ACT_PICK_BINARIES:
-      case ACT_PICK_NEXT:
-      case ACT_PICK_PREV:
-      case ACT_PICK_BACKSPACE:
-      case ACT_PICK_CONFIRM:
-      case ACT_PICK_CANCEL: {
-      } break;
+      default: break;
     }
 
     switch (act.kind) {
       case ACT_PICK_FILES:
       case ACT_PICK_PATHS:
       case ACT_PICK_BINARIES: {
-        open = true;
+        focus = IN_FOCUS_PICK;
       } break;
       case ACT_PICK_CONFIRM:
-      case ACT_PICK_CANCEL: {
-        open = false;
+      case ACT_PICK_CANCEL:
+      case ACT_EDIT_CONFIRM:
+      case ACT_EDIT_CANCEL: {
+        focus = IN_FOCUS_NORMAL;
       } break;
-      case ACT_NONE:
-      case ACT_CURSOR_MOVE:
-      case ACT_SCROLL:
-      case ACT_PICK_NEXT:
-      case ACT_PICK_PREV:
-      case ACT_PICK_TEXT:
-      case ACT_PICK_BACKSPACE: {
-      } break;
+      default: break;
     }
     it++;
   }
@@ -90,6 +80,64 @@ UTEST_F(in, hjkl_moves) {
 UTEST_F(in, other_chars_ignored_in_normal) {
   run_in_test(&ur, (in_test_t) {
     .keys = "qx9",
+  });
+}
+
+UTEST_F(in, debug_keys) {
+  run_in_test(&ur, (in_test_t) {
+    .keys = "brnc",
+    .expect = {
+      { .kind = ACT_BP_TOGGLE },
+      { .kind = ACT_RUN },
+      { .kind = ACT_NEXT },
+      { .kind = ACT_CONTINUE },
+    },
+  });
+}
+
+UTEST_F(in, leader_fd_closes_buffer) {
+  run_in_test(&ur, (in_test_t) {
+    .keys = "<space>fd",
+    .expect = {
+      { .kind = ACT_NONE },
+      { .kind = ACT_NONE },
+      { .kind = ACT_FILE_CLOSE },
+    },
+  });
+}
+
+UTEST_F(in, edit_chars_are_text) {
+  run_in_test(&ur, (in_test_t) {
+    .keys = "a j",
+    .edit_open = true,
+    .expect = {
+      { .kind = ACT_EDIT_TEXT, .ch = 'a' },
+      { .kind = ACT_EDIT_TEXT, .ch = ' ' },
+      { .kind = ACT_EDIT_TEXT, .ch = 'j' },
+    },
+  });
+}
+
+UTEST_F(in, edit_enter_confirms_then_normal) {
+  run_in_test(&ur, (in_test_t) {
+    .keys = "<bs><cr>j",
+    .edit_open = true,
+    .expect = {
+      { .kind = ACT_EDIT_BACKSPACE },
+      { .kind = ACT_EDIT_CONFIRM },
+      { .kind = ACT_CURSOR_MOVE, .dy = 1 },
+    },
+  });
+}
+
+UTEST_F(in, edit_escape_cancels) {
+  run_in_test(&ur, (in_test_t) {
+    .keys = "<esc>j",
+    .edit_open = true,
+    .expect = {
+      { .kind = ACT_EDIT_CANCEL },
+      { .kind = ACT_CURSOR_MOVE, .dy = 1 },
+    },
   });
 }
 
