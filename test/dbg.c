@@ -715,7 +715,7 @@ UTEST_F(dbg, run_with_missing_binary_is_harmless) {
   bk_free(dbg.bk);
 }
 
-#define DBG_FIXTURE_BP_LINE 18
+#define DBG_FIXTURE_BP_LINE 19
 
 static dbg_watch_t* find_watch(dbg_t* dbg, const c8* name) {
   sp_da_for(dbg->watches, it) {
@@ -1094,6 +1094,34 @@ UTEST_F(dbg, lldb_watch_toggle_raw_persists_and_reverts) {
   index = find_watch_index(&dbg, "str");
   ASSERT_LT(index, (u32)sp_da_size(dbg.watches));
   EXPECT_STREQ("{...}", sp_str_to_cstr(tc.mem, dbg.watches[index].value));
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_WATCH_TOGGLE, .watch = { .index = index } });
+  EXPECT_STREQ("\"hello\"", sp_str_to_cstr(tc.mem, dbg.watches[index].value));
+
+  bk_free(dbg.bk);
+}
+
+UTEST_F(dbg, lldb_viz_derefs_pointers) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+  dbg.binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
+
+  dbg_viz_load(&dbg, sp_str_lit(DBG_TEST_VIZ_DIR));
+  ASSERT_NE(dbg.viz, SP_NULLPTR);
+
+  dbg_open_path(&dbg, sp_str_lit(DBG_TEST_FIXTURE_SRC));
+  dbg_toggle_breakpoint(&dbg, dbg.active_file, DBG_FIXTURE_BP_LINE);
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_RUN });
+  ASSERT_TRUE(poll_until(&dbg, BK_STATE_STOPPED));
+
+  u32 index = find_watch_index(&dbg, "ptr");
+  ASSERT_LT(index, (u32)sp_da_size(dbg.watches));
+  EXPECT_STREQ("sp_str_t *", sp_str_to_cstr(tc.mem, dbg.watches[index].type));
+  EXPECT_STREQ("\"hello\"", sp_str_to_cstr(tc.mem, dbg.watches[index].value));
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_WATCH_TOGGLE, .watch = { .index = index } });
+  EXPECT_TRUE(sp_str_starts_with(dbg.watches[index].value, sp_str_lit("0x")));
 
   dbg_apply(&dbg, (act_t) { .kind = ACT_WATCH_TOGGLE, .watch = { .index = index } });
   EXPECT_STREQ("\"hello\"", sp_str_to_cstr(tc.mem, dbg.watches[index].value));

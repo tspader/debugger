@@ -169,12 +169,19 @@ static bool viz_module_summarize(viz_module_t* module, bk_t* bk, bk_val_t val, c
 }
 
 bool viz_summarize(viz_t* viz, bk_t* bk, bk_val_t val, const c8* type, sp_mem_t mem, sp_str_t* out) {
-  if (!viz || !bk || !val || !type) return false;
+  if (!viz || !bk) return false;
 
-  sp_da_for(viz->modules, it) {
-    viz_module_t* module = &viz->modules[it];
-    if (module->broken) continue;
-    if (viz_module_summarize(module, bk, val, type, mem, out)) return true;
+  // Modules match on the base type; reach it through any levels of
+  // indirection by dereferencing until a module bites or the value is
+  // no longer a pointer.
+  while (val && type) {
+    sp_da_for(viz->modules, it) {
+      viz_module_t* module = &viz->modules[it];
+      if (module->broken) continue;
+      if (viz_module_summarize(module, bk, val, type, mem, out)) return true;
+    }
+    val = bk_val_deref(bk, val);
+    type = bk_val_var(bk, val).type;
   }
   return false;
 }

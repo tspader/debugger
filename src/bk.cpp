@@ -250,6 +250,14 @@ bk_val_t bk_val_member(bk_t* bk, bk_val_t val, const char* name) {
   return bk_val_push(bk, entry->value.GetChildMemberWithName(name));
 }
 
+bk_val_t bk_val_deref(bk_t* bk, bk_val_t val) {
+  bk_val_entry_t* entry = bk_val_get(bk, val);
+  if (!entry) return 0;
+  if (!entry->value.TypeIsPointerType()) return 0;
+  if (!entry->value.GetValueAsUnsigned()) return 0;
+  return bk_val_push(bk, entry->value.Dereference());
+}
+
 uint64_t bk_val_uint(bk_t* bk, bk_val_t val) {
   bk_val_entry_t* entry = bk_val_get(bk, val);
   if (!entry) return 0;
