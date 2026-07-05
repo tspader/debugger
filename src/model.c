@@ -127,6 +127,7 @@ void dbg_init(dbg_t* dbg, sp_mem_t mem, sp_intern_t* intern) {
   dbg->exprs = sp_da_new(mem, sp_str_t);
   dbg->projects = sp_da_new(mem, sp_str_t);
   sp_str_ht_init(mem, dbg->watch_modes);
+  sp_str_ht_init(mem, dbg->watch_vizs);
   sp_str_ht_init(mem, dbg->previews);
   dbg->binary = sp_str_lit("/home/spader/source/proto/build/bin/server");
   dbg->root = sp_fs_get_cwd(mem);
@@ -398,6 +399,12 @@ void dbg_apply(dbg_t* dbg, act_t action) {
         dbg_refresh_watches(dbg);
       }
     } break;
+    case ACT_WATCH_VIZ: {
+      if (action.watch.index >= sp_da_size(dbg->watches)) break;
+      dbg->viz_target = dbg->watches[action.watch.index].name;
+      pick_open(&dbg->pick);
+      dbg_pick_vizs(dbg);
+    } break;
     case ACT_EDIT_TEXT: {
       if (!dbg->edit.open) break;
       sp_da_push(dbg->edit.text, action.ch);
@@ -478,6 +485,9 @@ void dbg_apply(dbg_t* dbg, act_t action) {
         } break;
         case DBG_PICK_PROJECT: {
           dbg_set_binary(dbg, dbg->projects[dbg_pick_index(entry->data)]);
+        } break;
+        case DBG_PICK_VIZ: {
+          dbg_watch_set_viz(dbg, dbg->viz_target, entry->label);
         } break;
       }
       pick_close(&dbg->pick);
@@ -690,10 +700,10 @@ static bool dbg_watch_raw(dbg_t* dbg, sp_str_t name) {
   return mode && *mode == DBG_WATCH_RAW;
 }
 
-static sp_str_t dbg_watch_value(dbg_t* dbg, sp_str_t name, bk_val_t val, const c8* type, const c8* fallback) {
+static sp_str_t dbg_watch_value(dbg_t* dbg, sp_str_t name, bk_val_t val, const c8* fallback) {
   if (!dbg_watch_raw(dbg, name)) {
     sp_str_t summary = sp_zero;
-    if (viz_summarize(dbg->viz, dbg->bk, val, type, dbg->mem, &summary)) {
+    if (viz_summarize(dbg->viz, dbg->bk, val, dbg_watch_viz(dbg, name), dbg->mem, &summary)) {
       return summary;
     }
   }
@@ -707,7 +717,7 @@ static void dbg_refresh_watches(dbg_t* dbg) {
     bk_var_t var = bk_local(dbg->bk, it);
     sp_str_t name = sp_str_copy(dbg->mem, sp_cstr_as_str(var.name));
     sp_str_t type = sp_str_copy(dbg->mem, sp_cstr_as_str(var.type));
-    dbg_add_watch(dbg, name, type, dbg_watch_value(dbg, name, bk_local_val(dbg->bk, it), var.type, var.value));
+    dbg_add_watch(dbg, name, type, dbg_watch_value(dbg, name, bk_local_val(dbg->bk, it), var.value));
   }
 
   sp_da_for(dbg->exprs, it) {
@@ -721,8 +731,24 @@ static void dbg_refresh_watches(dbg_t* dbg) {
     }
     bk_var_t var = bk_val_var(dbg->bk, val);
     sp_str_t type = sp_str_copy(dbg->mem, sp_cstr_as_str(var.type));
-    dbg_add_watch(dbg, dbg->exprs[it], type, dbg_watch_value(dbg, dbg->exprs[it], val, var.type, var.value));
+    dbg_add_watch(dbg, dbg->exprs[it], type, dbg_watch_value(dbg, dbg->exprs[it], val, var.value));
   }
+}
+
+void dbg_watch_set_viz(dbg_t* dbg, sp_str_t name, sp_str_t viz) {
+  (void)dbg;
+  (void)name;
+  (void)viz;
+}
+
+sp_str_t dbg_watch_viz(dbg_t* dbg, sp_str_t name) {
+  (void)dbg;
+  (void)name;
+  return sp_zero_s(sp_str_t);
+}
+
+void dbg_pick_vizs(dbg_t* dbg) {
+  (void)dbg;
 }
 
 void dbg_watch_expr_add(dbg_t* dbg, sp_str_t expr) {

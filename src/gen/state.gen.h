@@ -19,11 +19,17 @@ typedef struct {
 } state_breakpoint_t;
 
 typedef struct {
+  sp_str_t name;
+  sp_str_t viz;
+} state_view_t;
+
+typedef struct {
   sp_str_t binary;
   sp_str_t args;
   sp_da(state_file_t) files;
   sp_da(state_breakpoint_t) breakpoints;
   sp_da(sp_str_t) watches;
+  sp_da(state_view_t) views;
 } state_project_t;
 
 typedef struct {

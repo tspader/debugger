@@ -24,6 +24,12 @@
         "condition": { "type": "string" }
       }
     },
+    "view": {
+      "properties": {
+        "name": { "type": "string" },
+        "viz": { "type": "string" }
+      }
+    },
     "project": {
       "properties": {
         "binary": { "type": "string" }
@@ -32,7 +38,8 @@
         "args": { "type": "string" },
         "files": { "elements": { "ref": "file" } },
         "breakpoints": { "elements": { "ref": "breakpoint" } },
-        "watches": { "elements": { "type": "string" } }
+        "watches": { "elements": { "type": "string" } },
+        "views": { "elements": { "ref": "view" } }
       }
     }
   }

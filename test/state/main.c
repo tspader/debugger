@@ -65,8 +65,9 @@ UTEST_F(state, kitchen_sink_round_trip) {
         "\"breakpoints\":["
           "{\"path\":\"/src/a.c\",\"line\":9,\"enabled\":true,\"condition\":\"x > 2\"},"
           "{\"path\":\"/src/b.c\",\"line\":4,\"enabled\":false,\"condition\":\"\"}],"
-        "\"watches\":[\"x\",\"x + y\"]},"
-        "{\"binary\":\"/bin/b\",\"args\":\"\",\"files\":[],\"breakpoints\":[],\"watches\":[]}"
+        "\"watches\":[\"x\",\"x + y\"],"
+        "\"views\":[{\"name\":\"lines\",\"viz\":\"sp_da\"}]},"
+        "{\"binary\":\"/bin/b\",\"args\":\"\",\"files\":[],\"breakpoints\":[],\"watches\":[],\"views\":[]}"
       "]}",
   });
 }
@@ -75,7 +76,7 @@ UTEST_F(state, missing_optionals_default) {
   run_state_test(&ur, (state_test_t) {
     .json = "{\"projects\":[{\"binary\":\"/bin/a\"}]}",
     .expect = {
-      .json = "{\"projects\":[{\"binary\":\"/bin/a\",\"args\":\"\",\"files\":[],\"breakpoints\":[],\"watches\":[]}]}",
+      .json = "{\"projects\":[{\"binary\":\"/bin/a\",\"args\":\"\",\"files\":[],\"breakpoints\":[],\"watches\":[],\"views\":[]}]}",
     },
   });
 }
@@ -84,7 +85,7 @@ UTEST_F(state, unknown_keys_dropped) {
   run_state_test(&ur, (state_test_t) {
     .json = "{\"junk\":7,\"projects\":[{\"binary\":\"/bin/a\",\"nope\":[1,2]}]}",
     .expect = {
-      .json = "{\"projects\":[{\"binary\":\"/bin/a\",\"args\":\"\",\"files\":[],\"breakpoints\":[],\"watches\":[]}]}",
+      .json = "{\"projects\":[{\"binary\":\"/bin/a\",\"args\":\"\",\"files\":[],\"breakpoints\":[],\"watches\":[],\"views\":[]}]}",
     },
   });
 }
@@ -95,7 +96,7 @@ UTEST_F(state, wrong_types_zeroed) {
     .expect = {
       .json = "{\"projects\":[{\"binary\":\"\",\"args\":\"\","
         "\"files\":[{\"path\":\"/a.c\",\"line\":0,\"col\":0,\"scroll\":0,\"active\":false}],"
-        "\"breakpoints\":[],\"watches\":[]}]}",
+        "\"breakpoints\":[],\"watches\":[],\"views\":[]}]}",
     },
   });
 }
@@ -104,14 +105,14 @@ UTEST_F(state, non_object_elements_skipped) {
   run_state_test(&ur, (state_test_t) {
     .json = "{\"projects\":[7,\"x\",{\"binary\":\"/bin/a\"},null]}",
     .expect = {
-      .json = "{\"projects\":[{\"binary\":\"/bin/a\",\"args\":\"\",\"files\":[],\"breakpoints\":[],\"watches\":[]}]}",
+      .json = "{\"projects\":[{\"binary\":\"/bin/a\",\"args\":\"\",\"files\":[],\"breakpoints\":[],\"watches\":[],\"views\":[]}]}",
     },
   });
 }
 
 UTEST_F(state, escapes_round_trip) {
   run_state_test(&ur, (state_test_t) {
-    .json = "{\"projects\":[{\"binary\":\"/bin/\\\"a\\\\b\\u0001\",\"args\":\"\",\"files\":[],\"breakpoints\":[],\"watches\":[\"a\\u000ab\"]}]}",
+    .json = "{\"projects\":[{\"binary\":\"/bin/\\\"a\\\\b\\u0001\",\"args\":\"\",\"files\":[],\"breakpoints\":[],\"watches\":[\"a\\u000ab\"],\"views\":[]}]}",
   });
 }
 

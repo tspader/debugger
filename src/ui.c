@@ -603,6 +603,8 @@ static void ui_pick_preview(dbg_t* dbg) {
         } break;
         case DBG_PICK_PROJECT: {
         } break;
+        case DBG_PICK_VIZ: {
+        } break;
       }
     }
 

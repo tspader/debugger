@@ -50,6 +50,8 @@ static void state_file_read_json(yyjson_val* obj, state_file_t* out, sp_mem_t me
 static void state_file_write_json(const state_file_t* in, sp_io_writer_t* out);
 static void state_breakpoint_read_json(yyjson_val* obj, state_breakpoint_t* out, sp_mem_t mem);
 static void state_breakpoint_write_json(const state_breakpoint_t* in, sp_io_writer_t* out);
+static void state_view_read_json(yyjson_val* obj, state_view_t* out, sp_mem_t mem);
+static void state_view_write_json(const state_view_t* in, sp_io_writer_t* out);
 static void state_project_read_json(yyjson_val* obj, state_project_t* out, sp_mem_t mem);
 static void state_project_write_json(const state_project_t* in, sp_io_writer_t* out);
 static void state_read_json(yyjson_val* obj, state_t* out, sp_mem_t mem);
@@ -78,6 +80,20 @@ static void state_breakpoint_read_array(yyjson_val* obj, const c8* key, sp_da(st
     if (yyjson_is_obj(v)) {
       state_breakpoint_t entry = sp_zero;
       state_breakpoint_read_json(v, &entry, mem);
+      sp_da_push(*out, entry);
+    }
+  }
+}
+
+static void state_view_read_array(yyjson_val* obj, const c8* key, sp_da(state_view_t)* out, sp_mem_t mem) {
+  yyjson_val* arr = yyjson_obj_get(obj, key);
+  *out = sp_da_new(mem, state_view_t);
+  size_t i, n;
+  yyjson_val* v;
+  yyjson_arr_foreach(arr, i, n, v) {
+    if (yyjson_is_obj(v)) {
+      state_view_t entry = sp_zero;
+      state_view_read_json(v, &entry, mem);
       sp_da_push(*out, entry);
     }
   }
@@ -142,6 +158,21 @@ static void state_breakpoint_write_json(const state_breakpoint_t* in, sp_io_writ
   sp_io_write_c8(out, '}');
 }
 
+static void state_view_read_json(yyjson_val* obj, state_view_t* out, sp_mem_t mem) {
+  out->name = state_json_read_str(obj, "name", mem);
+  out->viz = state_json_read_str(obj, "viz", mem);
+}
+
+static void state_view_write_json(const state_view_t* in, sp_io_writer_t* out) {
+  sp_io_write_c8(out, '{');
+  bool first = true;
+  state_json_key(out, &first, sp_str_lit("name"));
+  state_json_str(out, in->name);
+  state_json_key(out, &first, sp_str_lit("viz"));
+  state_json_str(out, in->viz);
+  sp_io_write_c8(out, '}');
+}
+
 static void state_project_read_json(yyjson_val* obj, state_project_t* out, sp_mem_t mem) {
   out->binary = state_json_read_str(obj, "binary", mem);
   out->args = state_json_read_str(obj, "args", mem);
@@ -159,6 +190,7 @@ static void state_project_read_json(yyjson_val* obj, state_project_t* out, sp_me
       }
     }
   }
+  state_view_read_array(obj, "views", &out->views, mem);
 }
 
 static void state_project_write_json(const state_project_t* in, sp_io_writer_t* out) {
@@ -193,6 +225,15 @@ static void state_project_write_json(const state_project_t* in, sp_io_writer_t* 
       sp_io_write_c8(out, ',');
     }
     state_json_str(out, in->watches[it]);
+  }
+  sp_io_write_c8(out, ']');
+  state_json_key(out, &first, sp_str_lit("views"));
+  sp_io_write_c8(out, '[');
+  sp_da_for(in->views, it) {
+    if (it) {
+      sp_io_write_c8(out, ',');
+    }
+    state_view_write_json(&in->views[it], out);
   }
   sp_io_write_c8(out, ']');
   sp_io_write_c8(out, '}');

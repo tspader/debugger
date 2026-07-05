@@ -42,6 +42,7 @@ typedef enum {
   DBG_PICK_PATH,
   DBG_PICK_BINARY,
   DBG_PICK_PROJECT,
+  DBG_PICK_VIZ,
 } dbg_pick_kind_t;
 
 typedef struct {
@@ -95,6 +96,8 @@ typedef struct {
   viz_t* viz;
   sp_da(sp_str_t) exprs;
   sp_str_ht(dbg_watch_mode_t) watch_modes;
+  sp_str_ht(sp_str_t) watch_vizs;
+  sp_str_t viz_target;
   dbg_proj_t proj;
   sp_da(sp_str_t) projects;
 } dbg_t;
@@ -113,6 +116,9 @@ void              dbg_close_file(dbg_t* dbg, u32 file);
 void              dbg_set_binary(dbg_t* dbg, sp_str_t path);
 void              dbg_viz_load(dbg_t* dbg, sp_str_t dir);
 void              dbg_watch_expr_add(dbg_t* dbg, sp_str_t expr);
+void              dbg_watch_set_viz(dbg_t* dbg, sp_str_t name, sp_str_t viz);
+sp_str_t          dbg_watch_viz(dbg_t* dbg, sp_str_t name);
+void              dbg_pick_vizs(dbg_t* dbg);
 void              dbg_scan(dbg_t* dbg, bool binaries);
 hl_source_t*      dbg_preview_path(dbg_t* dbg, sp_str_t path);
 sp_str_t          dbg_display_path(dbg_t* dbg, sp_str_t path);

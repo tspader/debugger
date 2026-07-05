@@ -4,6 +4,7 @@
 
 #include <deque>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 struct bk_val_entry_t {
@@ -11,6 +12,11 @@ struct bk_val_entry_t {
   std::string name;
   std::string type;
   std::string value_str;
+};
+
+struct bk_type_entry_t {
+  lldb::SBType type;
+  std::string name;
 };
 
 struct bk_t {
@@ -22,6 +28,8 @@ struct bk_t {
   uint32_t stop_line;
   std::deque<bk_val_entry_t> vals;
   std::vector<bk_val_t> local_vals;
+  std::deque<bk_type_entry_t> types;
+  std::unordered_map<std::string, bk_type_t> type_ids;
 };
 
 static bk_val_entry_t* bk_val_get(bk_t* bk, bk_val_t val) {
@@ -44,6 +52,33 @@ static bk_val_t bk_val_push(bk_t* bk, lldb::SBValue value) {
   entry.value_str = scalar ? scalar : (summary ? summary : "{...}");
   bk->vals.push_back(entry);
   return (bk_val_t)bk->vals.size();
+}
+
+static bk_type_entry_t* bk_type_get(bk_t* bk, bk_type_t type) {
+  if (!type || type > bk->types.size()) return nullptr;
+  return &bk->types[type - 1];
+}
+
+// Handles are deduped by display name so repeated lookups stay bounded and a
+// type maps to one handle for the lifetime of a stop. Anonymous types get a
+// fresh handle each time.
+static bk_type_t bk_type_push(bk_t* bk, lldb::SBType type) {
+  if (!type.IsValid()) return 0;
+
+  const char* name = type.GetDisplayTypeName();
+  std::string key = name ? name : "";
+  if (!key.empty()) {
+    auto found = bk->type_ids.find(key);
+    if (found != bk->type_ids.end()) return found->second;
+  }
+
+  bk_type_entry_t entry;
+  entry.type = type;
+  entry.name = key;
+  bk->types.push_back(entry);
+  bk_type_t id = (bk_type_t)bk->types.size();
+  if (!key.empty()) bk->type_ids[key] = id;
+  return id;
 }
 
 bk_t* bk_new(void) {
@@ -123,6 +158,8 @@ void bk_kill(bk_t* bk) {
   }
   bk->vals.clear();
   bk->local_vals.clear();
+  bk->types.clear();
+  bk->type_ids.clear();
 
   lldb::SBEvent event;
   lldb::SBListener listener = bk->debugger.GetListener();
@@ -168,6 +205,8 @@ static void bk_refresh_stop(bk_t* bk) {
   bk->stop_line = 0;
   bk->vals.clear();
   bk->local_vals.clear();
+  bk->types.clear();
+  bk->type_ids.clear();
 
   lldb::SBFrame frame = bk_stop_frame(bk);
   if (!frame.IsValid()) return;
@@ -290,4 +329,93 @@ bk_val_t bk_eval(bk_t* bk, const char* expr) {
   lldb::SBValue value = frame.EvaluateExpression(expr);
   if (!value.IsValid() || value.GetError().Fail()) return 0;
   return bk_val_push(bk, value);
+}
+
+bk_type_t bk_val_type(bk_t* bk, bk_val_t val) {
+  bk_val_entry_t* entry = bk_val_get(bk, val);
+  if (!entry) return 0;
+  return bk_type_push(bk, entry->value.GetType());
+}
+
+bk_type_kind_t bk_type_kind(bk_t* bk, bk_type_t type) {
+  bk_type_entry_t* entry = bk_type_get(bk, type);
+  if (!entry) return BK_TYPE_OTHER;
+
+  lldb::SBType canonical = entry->type.GetCanonicalType();
+  switch (canonical.GetTypeClass()) {
+    case lldb::eTypeClassPointer:
+    case lldb::eTypeClassReference: return BK_TYPE_PTR;
+    case lldb::eTypeClassArray:
+    case lldb::eTypeClassVector: return BK_TYPE_ARRAY;
+    case lldb::eTypeClassClass:
+    case lldb::eTypeClassStruct:
+    case lldb::eTypeClassUnion: return BK_TYPE_STRUCT;
+    case lldb::eTypeClassEnumeration: return BK_TYPE_ENUM;
+    case lldb::eTypeClassBuiltin: {
+      switch (canonical.GetBasicType()) {
+        case lldb::eBasicTypeHalf:
+        case lldb::eBasicTypeFloat:
+        case lldb::eBasicTypeDouble:
+        case lldb::eBasicTypeLongDouble: return BK_TYPE_FLOAT;
+        case lldb::eBasicTypeInvalid:
+        case lldb::eBasicTypeVoid:
+        case lldb::eBasicTypeNullPtr: return BK_TYPE_OTHER;
+        default: return BK_TYPE_INT;
+      }
+    }
+    default: return BK_TYPE_OTHER;
+  }
+}
+
+bk_type_t bk_type_elem(bk_t* bk, bk_type_t type) {
+  bk_type_entry_t* entry = bk_type_get(bk, type);
+  if (!entry) return 0;
+
+  lldb::SBType canonical = entry->type.GetCanonicalType();
+  switch (canonical.GetTypeClass()) {
+    case lldb::eTypeClassPointer:
+    case lldb::eTypeClassReference: return bk_type_push(bk, canonical.GetPointeeType());
+    case lldb::eTypeClassArray:
+    case lldb::eTypeClassVector: return bk_type_push(bk, canonical.GetArrayElementType());
+    default: return 0;
+  }
+}
+
+uint64_t bk_type_size(bk_t* bk, bk_type_t type) {
+  bk_type_entry_t* entry = bk_type_get(bk, type);
+  if (!entry) return 0;
+  return entry->type.GetByteSize();
+}
+
+const char* bk_type_name(bk_t* bk, bk_type_t type) {
+  bk_type_entry_t* entry = bk_type_get(bk, type);
+  if (!entry) return "";
+  return entry->name.c_str();
+}
+
+bk_type_t bk_type_find(bk_t* bk, const char* name) {
+  if (!bk->target.IsValid() || !name) return 0;
+  return bk_type_push(bk, bk->target.FindFirstType(name));
+}
+
+// SBTarget::CreateValueFromAddress wants a section-backed address, which
+// heap and stack addresses do not resolve to; snapshot the bytes instead.
+bk_val_t bk_val_at(bk_t* bk, uint64_t addr, bk_type_t type) {
+  bk_type_entry_t* entry = bk_type_get(bk, type);
+  if (!entry || !bk->target.IsValid() || !bk->process.IsValid()) return 0;
+
+  uint64_t size = entry->type.GetByteSize();
+  if (!size || size > (1u << 20)) return 0;
+
+  std::vector<uint8_t> bytes(size);
+  lldb::SBError read_err;
+  if (bk->process.ReadMemory((lldb::addr_t)addr, bytes.data(), size, read_err) != size || read_err.Fail()) return 0;
+
+  lldb::SBError data_err;
+  lldb::SBData data;
+  data.SetData(data_err, bytes.data(), size, bk->target.GetByteOrder(), (uint8_t)bk->target.GetAddressByteSize());
+  if (data_err.Fail()) return 0;
+
+  // CreateValueFromData refuses an empty name.
+  return bk_val_push(bk, bk->target.CreateValueFromData("val", data, entry->type));
 }

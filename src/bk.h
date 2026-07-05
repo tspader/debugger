@@ -27,6 +27,20 @@ typedef struct {
 // Handle to a live SBValue; 0 is invalid. Valid until the process resumes.
 typedef uint32_t bk_val_t;
 
+// Handle to an SBType; 0 is invalid. Valid until the process resumes.
+typedef uint32_t bk_type_t;
+
+// Keep in sync with viz_kind_t in viz/viz.h.
+typedef enum {
+  BK_TYPE_OTHER,
+  BK_TYPE_INT,
+  BK_TYPE_FLOAT,
+  BK_TYPE_PTR,
+  BK_TYPE_ARRAY,
+  BK_TYPE_STRUCT,
+  BK_TYPE_ENUM,
+} bk_type_kind_t;
+
 bk_t*       bk_new(void);
 void        bk_free(bk_t* bk);
 bool        bk_load(bk_t* bk, const char* binary);
@@ -51,6 +65,13 @@ uint64_t    bk_val_uint(bk_t* bk, bk_val_t val);
 bk_var_t    bk_val_var(bk_t* bk, bk_val_t val);
 uint32_t    bk_read_mem(bk_t* bk, uint64_t addr, void* buf, uint32_t len);
 bk_val_t    bk_eval(bk_t* bk, const char* expr);
+bk_type_t      bk_val_type(bk_t* bk, bk_val_t val);
+bk_type_kind_t bk_type_kind(bk_t* bk, bk_type_t type);
+bk_type_t      bk_type_elem(bk_t* bk, bk_type_t type);
+uint64_t       bk_type_size(bk_t* bk, bk_type_t type);
+const char*    bk_type_name(bk_t* bk, bk_type_t type);
+bk_type_t      bk_type_find(bk_t* bk, const char* name);
+bk_val_t       bk_val_at(bk_t* bk, uint64_t addr, bk_type_t type);
 
 #ifdef __cplusplus
 }
