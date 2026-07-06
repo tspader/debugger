@@ -6,8 +6,13 @@
 typedef enum {
   ACT_NONE,
   ACT_CURSOR_MOVE,
+  ACT_CURSOR_TOP,
+  ACT_CURSOR_BOTTOM,
   ACT_SCROLL,
+  ACT_PANEL_NEXT,
+  ACT_CONFIRM,
   ACT_BP_TOGGLE,
+  ACT_BP_ACTIVE,
   ACT_RUN,
   ACT_NEXT,
   ACT_CONTINUE,
@@ -39,6 +44,7 @@ typedef struct {
     struct { s32 dx; s32 dy; } move;
     struct { s32 lines; } scroll;
     struct { u32 index; } watch;
+    struct { u32 index; bool active; } bp;
     c8 ch;
   };
 } act_t;

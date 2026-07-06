@@ -65,6 +65,7 @@ void feed_keys(s32* utest_result, dbg_t* dbg, in_t* in, const c8* keys) {
 void run_dbg_test(s32* utest_result, dbg_test_t t) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
   dbg.view_lines = t.view_lines;
 
   in_t in = sp_zero;
@@ -251,6 +252,7 @@ UTEST_F(dbg, l_clamps_in_switched_file) {
 UTEST_F(dbg, cursor_move_snaps_scroll_back) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
   dbg.view_lines = 10;
 
   dbg_apply(&dbg, (act_t) { .kind = ACT_SCROLL, .scroll = { .lines = 20 } });
@@ -261,9 +263,149 @@ UTEST_F(dbg, cursor_move_snaps_scroll_back) {
   EXPECT_EQ(dbg.scroll, 1u);
 }
 
+UTEST_F(dbg, gg_jumps_to_top) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "jjjjgg",
+    .expect = sp_zero,
+  });
+}
+
+UTEST_F(dbg, G_jumps_to_bottom) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "G",
+    .view_lines = 10,
+    .expect = { .line = 45, .scroll = 36 },
+  });
+}
+
+UTEST_F(dbg, gg_after_G_returns_to_top) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "Ggg",
+    .view_lines = 10,
+    .expect = sp_zero,
+  });
+}
+
+UTEST_F(dbg, panel_jk_does_not_move_source_cursor) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "<tab>jj",
+    .expect = sp_zero,
+  });
+}
+
+UTEST_F(dbg, tab_cycles_panels) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
+
+  EXPECT_EQ((u32)DBG_PANEL_SOURCE, (u32)dbg.panel);
+  dbg_apply(&dbg, (act_t) { .kind = ACT_PANEL_NEXT });
+  EXPECT_EQ((u32)DBG_PANEL_SESSION, (u32)dbg.panel);
+  dbg_apply(&dbg, (act_t) { .kind = ACT_PANEL_NEXT });
+  EXPECT_EQ((u32)DBG_PANEL_WATCHES, (u32)dbg.panel);
+  dbg_apply(&dbg, (act_t) { .kind = ACT_PANEL_NEXT });
+  EXPECT_EQ((u32)DBG_PANEL_BREAKPOINTS, (u32)dbg.panel);
+  dbg_apply(&dbg, (act_t) { .kind = ACT_PANEL_NEXT });
+  EXPECT_EQ((u32)DBG_PANEL_SOURCE, (u32)dbg.panel);
+}
+
+UTEST_F(dbg, session_confirm_on_args_opens_edit) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
+  dbg.args = sp_str_lit("--port 8080");
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_PANEL_NEXT });
+  dbg_apply(&dbg, (act_t) { .kind = ACT_CURSOR_MOVE, .move = { .dy = 1 } });
+  EXPECT_EQ(dbg.session_cursor, (u32)DBG_SESSION_ARGS);
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_CONFIRM });
+  EXPECT_TRUE(dbg.edit.open);
+  EXPECT_EQ((u32)DBG_EDIT_ARGS, (u32)dbg.edit.target);
+  EXPECT_EQ(sp_da_size(dbg.edit.text), (u64)11);
+}
+
+UTEST_F(dbg, watches_confirm_on_add_row_opens_edit) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_PANEL_NEXT });
+  dbg_apply(&dbg, (act_t) { .kind = ACT_PANEL_NEXT });
+  EXPECT_EQ((u32)DBG_PANEL_WATCHES, (u32)dbg.panel);
+  EXPECT_EQ(dbg.watch_cursor, (u64)0);
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_CONFIRM });
+  EXPECT_TRUE(dbg.edit.open);
+  EXPECT_EQ((u32)DBG_EDIT_WATCH, (u32)dbg.edit.target);
+}
+
+UTEST_F(dbg, breakpoints_panel_confirm_toggles_active) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
+
+  in_t in = sp_zero;
+  in_init(&in);
+  feed_keys(&ur, &dbg, &in, "bjb<tab><tab><tab>");
+  ASSERT_EQ(sp_da_size(dbg.breakpoints), (u64)2);
+  EXPECT_EQ((u32)DBG_PANEL_BREAKPOINTS, (u32)dbg.panel);
+
+  feed_keys(&ur, &dbg, &in, "j<cr>");
+  EXPECT_EQ(dbg.bp_cursor, 1u);
+  EXPECT_FALSE(dbg.breakpoints[1].active);
+
+  feed_keys(&ur, &dbg, &in, "<cr>");
+  EXPECT_TRUE(dbg.breakpoints[1].active);
+}
+
+UTEST_F(dbg, bp_cursor_clamps_when_breakpoint_removed) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
+
+  in_t in = sp_zero;
+  in_init(&in);
+  feed_keys(&ur, &dbg, &in, "bjb<tab><tab><tab>j");
+  EXPECT_EQ(dbg.bp_cursor, 1u);
+
+  // Source cursor sits on line 2; toggling there removes the second bp.
+  dbg_apply(&dbg, (act_t) { .kind = ACT_BP_TOGGLE });
+  ASSERT_EQ(sp_da_size(dbg.breakpoints), (u64)1);
+  EXPECT_EQ(dbg.bp_cursor, 0u);
+}
+
+UTEST_F(dbg, bp_active_action_sets_state) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_BP_TOGGLE });
+  ASSERT_EQ(sp_da_size(dbg.breakpoints), (u64)1);
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_BP_ACTIVE, .bp = { .index = 0, .active = false } });
+  EXPECT_FALSE(dbg.breakpoints[0].active);
+  dbg_apply(&dbg, (act_t) { .kind = ACT_BP_ACTIVE, .bp = { .index = 0, .active = true } });
+  EXPECT_TRUE(dbg.breakpoints[0].active);
+}
+
+UTEST_F(dbg, no_files_cursor_actions_are_harmless) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+
+  EXPECT_EQ(sp_da_size(dbg.files), (u64)0);
+  dbg_apply(&dbg, (act_t) { .kind = ACT_CURSOR_MOVE, .move = { .dy = 1 } });
+  dbg_apply(&dbg, (act_t) { .kind = ACT_CURSOR_BOTTOM });
+  dbg_apply(&dbg, (act_t) { .kind = ACT_BP_TOGGLE });
+  dbg_apply(&dbg, (act_t) { .kind = ACT_CONFIRM });
+  EXPECT_EQ(dbg.cursor.line, 0u);
+  EXPECT_EQ(sp_da_size(dbg.breakpoints), (u64)0);
+}
+
 UTEST_F(dbg, stray_pick_actions_when_closed) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
 
   dbg_apply(&dbg, (act_t) { .kind = ACT_PICK_CONFIRM });
   dbg_apply(&dbg, (act_t) { .kind = ACT_PICK_TEXT, .ch = 'a' });
@@ -394,6 +536,7 @@ void run_fs_test(s32* utest_result, fs_test_t t) {
 
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
   dbg.root = sp_str_copy(tc.mem, root);
 
   in_t in = sp_zero;
@@ -624,6 +767,7 @@ UTEST_F(dbg, preview_reads_and_caches) {
 
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
   dbg.root = sp_str_copy(tc.mem, root);
 
   hl_source_t* source = dbg_preview_path(&dbg, sp_str_lit("prev.c"));
@@ -640,6 +784,7 @@ UTEST_F(dbg, preview_reads_and_caches) {
 UTEST_F(dbg, display_path_strips_root) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
   dbg.root = sp_str_lit("/home/user/proj");
 
   sp_str_t stripped = dbg_display_path(&dbg, sp_str_lit("/home/user/proj/build/bin/tool"));
@@ -661,6 +806,7 @@ UTEST_F(dbg, pick_data_round_trip) {
 UTEST_F(dbg, b_toggles_breakpoint_at_cursor) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
 
   in_t in = sp_zero;
   in_init(&in);
@@ -678,6 +824,7 @@ UTEST_F(dbg, b_toggles_breakpoint_at_cursor) {
 UTEST_F(dbg, bp_toggle_tracks_file_and_cursor) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
 
   in_t in = sp_zero;
   in_init(&in);
@@ -693,6 +840,7 @@ UTEST_F(dbg, bp_toggle_tracks_file_and_cursor) {
 UTEST_F(dbg, breakpoint_set_active) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
 
   dbg_toggle_breakpoint(&dbg, 0, 5);
   dbg_breakpoint_set_active(&dbg, 0, false);
@@ -705,6 +853,7 @@ UTEST_F(dbg, breakpoint_set_active) {
 UTEST_F(dbg, run_with_missing_binary_is_harmless) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
   dbg.binary = sp_str_lit("/does/not/exist");
 
   dbg_apply(&dbg, (act_t) { .kind = ACT_RUN });
@@ -738,6 +887,7 @@ static bool poll_until(dbg_t* dbg, bk_state_t state) {
 UTEST_F(dbg, lldb_run_stops_at_breakpoint_with_locals) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
   dbg.binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
 
   dbg_open_path(&dbg, sp_str_lit(DBG_TEST_FIXTURE_SRC));
@@ -768,6 +918,7 @@ UTEST_F(dbg, lldb_run_stops_at_breakpoint_with_locals) {
 UTEST_F(dbg, close_buffer_shifts_state) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
 
   in_t in = sp_zero;
   in_init(&in);
@@ -790,6 +941,7 @@ UTEST_F(dbg, close_buffer_shifts_state) {
 UTEST_F(dbg, close_all_buffers_is_harmless) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
 
   in_t in = sp_zero;
   in_init(&in);
@@ -803,6 +955,7 @@ UTEST_F(dbg, close_all_buffers_is_harmless) {
 UTEST_F(dbg, set_binary_clears_breakpoints) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
 
   dbg_toggle_breakpoint(&dbg, 0, 5);
   dbg_toggle_breakpoint(&dbg, 1, 8);
@@ -820,6 +973,7 @@ UTEST_F(dbg, set_binary_clears_breakpoints) {
 UTEST_F(dbg, args_edit_confirm_and_cancel) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
 
   dbg_apply(&dbg, (act_t) { .kind = ACT_ARGS_EDIT });
   EXPECT_TRUE(dbg.edit.open);
@@ -842,6 +996,7 @@ UTEST_F(dbg, args_edit_confirm_and_cancel) {
 UTEST_F(dbg, lldb_next_steps_over) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
   dbg.binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
 
   dbg_open_path(&dbg, sp_str_lit(DBG_TEST_FIXTURE_SRC));
@@ -864,6 +1019,7 @@ UTEST_F(dbg, lldb_next_steps_over) {
 UTEST_F(dbg, lldb_continue_runs_to_exit) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
   dbg.binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
 
   dbg_open_path(&dbg, sp_str_lit(DBG_TEST_FIXTURE_SRC));
@@ -882,6 +1038,7 @@ UTEST_F(dbg, lldb_continue_runs_to_exit) {
 UTEST_F(dbg, lldb_run_reruns_while_stopped) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
   dbg.binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
 
   dbg_open_path(&dbg, sp_str_lit(DBG_TEST_FIXTURE_SRC));
@@ -901,6 +1058,7 @@ UTEST_F(dbg, lldb_run_reruns_while_stopped) {
 UTEST_F(dbg, lldb_args_reach_process) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
   dbg.binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
   dbg.args = sp_str_lit("alpha beta");
 
@@ -920,6 +1078,7 @@ UTEST_F(dbg, lldb_args_reach_process) {
 UTEST_F(dbg, lldb_run_without_breakpoints_exits) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
   dbg.binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
 
   dbg_apply(&dbg, (act_t) { .kind = ACT_RUN });
@@ -935,6 +1094,7 @@ UTEST_F(dbg, lldb_run_without_breakpoints_exits) {
 UTEST_F(dbg, watch_edit_confirm_adds_expr) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
 
   in_t in = sp_zero;
   in_init(&in);
@@ -948,6 +1108,7 @@ UTEST_F(dbg, watch_edit_confirm_adds_expr) {
 UTEST_F(dbg, watch_edit_cancel_adds_nothing) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
 
   in_t in = sp_zero;
   in_init(&in);
@@ -960,6 +1121,7 @@ UTEST_F(dbg, watch_edit_cancel_adds_nothing) {
 UTEST_F(dbg, watch_edit_does_not_clobber_args) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
   dbg.args = sp_str_lit("alpha");
 
   in_t in = sp_zero;
@@ -972,6 +1134,7 @@ UTEST_F(dbg, watch_edit_does_not_clobber_args) {
 UTEST_F(dbg, lldb_expr_watch_evaluates) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
   dbg.binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
 
   dbg_open_path(&dbg, sp_str_lit(DBG_TEST_FIXTURE_SRC));
@@ -992,6 +1155,7 @@ UTEST_F(dbg, lldb_expr_watch_evaluates) {
 UTEST_F(dbg, lldb_expr_watch_via_keys_while_stopped) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
   dbg.binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
 
   in_t in = sp_zero;
@@ -1015,6 +1179,7 @@ UTEST_F(dbg, lldb_expr_watch_via_keys_while_stopped) {
 UTEST_F(dbg, lldb_expr_watch_error_is_marked) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
   dbg.binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
 
   dbg_open_path(&dbg, sp_str_lit(DBG_TEST_FIXTURE_SRC));
@@ -1034,6 +1199,7 @@ UTEST_F(dbg, lldb_expr_watch_error_is_marked) {
 UTEST_F(dbg, lldb_viz_sp_str_summary) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
   dbg.binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
 
   dbg_viz_load(&dbg, sp_str_lit(DBG_TEST_VIZ_DIR));
@@ -1070,6 +1236,7 @@ static u32 find_watch_index(dbg_t* dbg, const c8* name) {
 UTEST_F(dbg, lldb_watch_toggle_raw_persists_and_reverts) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
   dbg.binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
 
   dbg_viz_load(&dbg, sp_str_lit(DBG_TEST_VIZ_DIR));
@@ -1104,6 +1271,7 @@ UTEST_F(dbg, lldb_watch_toggle_raw_persists_and_reverts) {
 UTEST_F(dbg, lldb_viz_derefs_pointers) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
   dbg.binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
 
   dbg_viz_load(&dbg, sp_str_lit(DBG_TEST_VIZ_DIR));
@@ -1131,6 +1299,7 @@ UTEST_F(dbg, lldb_viz_derefs_pointers) {
 
 static void run_to_fixture_bp(s32* utest_result, dbg_t* dbg) {
   dbg_init(dbg, tc.mem, tc.intern);
+  dbg_demo(dbg);
   dbg->binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
 
   dbg_viz_load(dbg, sp_str_lit(DBG_TEST_VIZ_DIR));
@@ -1224,6 +1393,7 @@ UTEST_F(dbg, watch_expands_struct_members) {
 UTEST_F(dbg, watch_toggle_out_of_range_is_harmless) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
 
   dbg_apply(&dbg, (act_t) { .kind = ACT_WATCH_TOGGLE, .watch = { .index = 3 } });
   EXPECT_EQ(sp_da_size(dbg.watches), 0u);
@@ -1232,6 +1402,7 @@ UTEST_F(dbg, watch_toggle_out_of_range_is_harmless) {
 UTEST_F(dbg, lldb_viz_applies_to_expr_watches) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
   dbg.binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
 
   dbg_viz_load(&dbg, sp_str_lit(DBG_TEST_VIZ_DIR));
@@ -1391,6 +1562,7 @@ UTEST_F(dbg, lldb_expand_and_viz_key_by_identity) {
 UTEST_F(dbg, picker_entries_carry_file_payload) {
   dbg_t dbg = sp_zero;
   dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
 
   dbg_apply(&dbg, (act_t) { .kind = ACT_PICK_FILES });
 

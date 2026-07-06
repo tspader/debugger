@@ -12,6 +12,7 @@ static const script_token_t script_tokens [] = {
   { "bs",    IN_KEY_BACKSPACE },
   { "up",    IN_KEY_UP },
   { "down",  IN_KEY_DOWN },
+  { "tab",   IN_KEY_TAB },
   { "lt",    '<' },
 };
 

@@ -135,7 +135,7 @@ static void ui_handle_hit(Clay_ElementId id, Clay_PointerData pointer, void* use
       dbg_toggle_breakpoint(ui_dbg, ui_dbg->active_file, index);
     } break;
     case UI_HIT_BP_TOGGLE: {
-      dbg_breakpoint_set_active(ui_dbg, index, !ui_dbg->breakpoints[index].active);
+      dbg_apply(ui_dbg, (act_t) { .kind = ACT_BP_ACTIVE, .bp = { .index = index, .active = !ui_dbg->breakpoints[index].active } });
     } break;
     case UI_HIT_ARGS: {
       dbg_apply(ui_dbg, (act_t) { .kind = ACT_ARGS_EDIT });

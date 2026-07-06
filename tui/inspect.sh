@@ -6,7 +6,8 @@
 #
 # Writes <out>.txt (plain text) and <out>.ansi (with colors). Analogous to
 # tools/screenshot-pid.sh for the desktop app; keys use the same vim-style
-# notation as dbg --script.
+# notation as dbg --script. Project state defaults to a throwaway file;
+# use -t <state.json> to seed or share one.
 
 set -euo pipefail
 
@@ -19,6 +20,7 @@ height=40
 wait=2
 keep=0
 root="$(dirname "$dir")"
+state=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -28,14 +30,21 @@ while [[ $# -gt 0 ]]; do
         -h) height="$2"; shift 2 ;;
         -d) wait="$2"; shift 2 ;;
         -r) root="$2"; shift 2 ;;
+        -t) state="$2"; shift 2 ;;
         --keep) keep=1; shift ;;
         *) echo "unknown arg: $1"; exit 1 ;;
     esac
 done
 
+# Hermetic by default: point the project state at a throwaway file so
+# scripted runs never touch the user's real state (-t overrides).
+if [[ -z "$state" ]]; then
+    state="${TMPDIR:-/tmp}/dbg-tui-state-$$.json"
+fi
+
 session="dbg-tui-$$"
 
-cmd=(bun run "$dir/src/index.tsx" --root "$root")
+cmd=(bun run "$dir/src/index.tsx" --root "$root" --state "$state")
 if [[ -n "$keys" ]]; then
     cmd+=(--script "$keys")
 fi

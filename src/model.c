@@ -128,16 +128,18 @@ void dbg_init(dbg_t* dbg, sp_mem_t mem, sp_intern_t* intern) {
   dbg->watch_count = 64;
   dbg->watch_dirty = true;
   sp_str_ht_init(mem, dbg->previews);
-  dbg->binary = sp_str_lit("/home/spader/source/proto/build/bin/server");
   dbg->root = sp_fs_get_cwd(mem);
-
-  dbg_add_file(dbg, sp_str_lit("socket.c"), dbg_source_socket);
-  dbg_add_file(dbg, sp_str_lit("proto.c"), dbg_source_proto);
-  dbg_add_file(dbg, sp_str_lit("main.c"), dbg_source_main);
 
   dbg->active_file = 0;
   dbg->current_file = 0;
   dbg->current_line = 0;
+}
+
+void dbg_demo(dbg_t* dbg) {
+  dbg->binary = sp_str_lit("/home/spader/source/proto/build/bin/server");
+  dbg_add_file(dbg, sp_str_lit("socket.c"), dbg_source_socket);
+  dbg_add_file(dbg, sp_str_lit("proto.c"), dbg_source_proto);
+  dbg_add_file(dbg, sp_str_lit("main.c"), dbg_source_main);
 }
 
 dbg_file_t* dbg_active_file(dbg_t* dbg) {
@@ -331,20 +333,144 @@ static void dbg_follow_cursor(dbg_t* dbg) {
   }
 }
 
+static void dbg_clamp_col(dbg_t* dbg) {
+  u32 len = dbg_line_len(dbg, dbg->cursor.line);
+  u32 max_col = len ? len - 1 : 0;
+  dbg->cursor.col = sp_min(dbg->cursor.col, max_col);
+}
+
+// Slide the watch window so the cursor stays visible. The add row (index
+// watch_total) renders after the window; treat it as following the last
+// real row so jumping to it still reveals the tail.
+static void dbg_watch_follow(dbg_t* dbg) {
+  if (!dbg->watch_total) return;
+  u64 row = sp_min(dbg->watch_cursor, dbg->watch_total - 1);
+  u32 view = dbg->watch_view ? dbg->watch_view : dbg->watch_count;
+  if (!view) view = 1;
+  u64 first = dbg->watch_first;
+  if (row < first) {
+    first = row;
+  }
+  else if (row >= first + view) {
+    first = row - view + 1;
+  }
+  dbg_watch_window(dbg, first, view);
+}
+
+static void dbg_edit_open(dbg_t* dbg, dbg_edit_target_t target, sp_str_t text) {
+  dbg->edit.open = true;
+  dbg->edit.target = target;
+  sp_da_clear(dbg->edit.text);
+  sp_for(it, text.len) {
+    sp_da_push(dbg->edit.text, text.data[it]);
+  }
+}
+
+static void dbg_watch_expand_toggle(dbg_t* dbg, u32 index) {
+  if (index >= sp_da_size(dbg->watches)) return;
+  dbg_watch_t* row = &dbg->watches[index];
+  if (!row->expandable) return;
+  bool* state = sp_ht_getp(dbg->watch_expands, row->id);
+  if (state) {
+    *state = !*state;
+  }
+  else {
+    sp_ht_insert(dbg->watch_expands, row->id, true);
+  }
+  dbg->watch_dirty = true;
+  dbg_watch_window(dbg, dbg->watch_first, dbg->watch_count);
+}
+
 void dbg_apply(dbg_t* dbg, act_t action) {
   switch (action.kind) {
     case ACT_NONE: {
     } break;
     case ACT_CURSOR_MOVE: {
-      u32 num_lines = dbg_num_lines(dbg);
-      if (!num_lines) break;
-      s32 line = sp_clamp((s32)dbg->cursor.line + action.move.dy, 0, (s32)num_lines - 1);
-      dbg->cursor.line = (u32)line;
-      u32 len = dbg_line_len(dbg, dbg->cursor.line);
-      s32 max_col = len ? (s32)len - 1 : 0;
-      s32 col = sp_clamp((s32)dbg->cursor.col + action.move.dx, 0, max_col);
-      dbg->cursor.col = (u32)col;
-      dbg_follow_cursor(dbg);
+      switch (dbg->panel) {
+        case DBG_PANEL_SOURCE: {
+          u32 num_lines = dbg_num_lines(dbg);
+          if (!num_lines) break;
+          s32 line = sp_clamp((s32)dbg->cursor.line + action.move.dy, 0, (s32)num_lines - 1);
+          dbg->cursor.line = (u32)line;
+          u32 len = dbg_line_len(dbg, dbg->cursor.line);
+          s32 max_col = len ? (s32)len - 1 : 0;
+          s32 col = sp_clamp((s32)dbg->cursor.col + action.move.dx, 0, max_col);
+          dbg->cursor.col = (u32)col;
+          dbg_follow_cursor(dbg);
+        } break;
+        case DBG_PANEL_SESSION: {
+          s32 row = sp_clamp((s32)dbg->session_cursor + action.move.dy, 0, DBG_SESSION_COUNT - 1);
+          dbg->session_cursor = (u32)row;
+        } break;
+        case DBG_PANEL_WATCHES: {
+          s64 row = sp_clamp((s64)dbg->watch_cursor + action.move.dy, 0, (s64)dbg->watch_total);
+          dbg->watch_cursor = (u64)row;
+          dbg_watch_follow(dbg);
+        } break;
+        case DBG_PANEL_BREAKPOINTS: {
+          u32 num = (u32)sp_da_size(dbg->breakpoints);
+          if (!num) break;
+          s32 row = sp_clamp((s32)dbg->bp_cursor + action.move.dy, 0, (s32)num - 1);
+          dbg->bp_cursor = (u32)row;
+        } break;
+        case DBG_PANEL_COUNT: break;
+      }
+    } break;
+    case ACT_CURSOR_TOP:
+    case ACT_CURSOR_BOTTOM: {
+      bool top = action.kind == ACT_CURSOR_TOP;
+      switch (dbg->panel) {
+        case DBG_PANEL_SOURCE: {
+          u32 num_lines = dbg_num_lines(dbg);
+          if (!num_lines) break;
+          dbg->cursor.line = top ? 0 : num_lines - 1;
+          dbg_clamp_col(dbg);
+          dbg_follow_cursor(dbg);
+        } break;
+        case DBG_PANEL_SESSION: {
+          dbg->session_cursor = top ? 0 : DBG_SESSION_COUNT - 1;
+        } break;
+        case DBG_PANEL_WATCHES: {
+          dbg->watch_cursor = top ? 0 : dbg->watch_total;
+          dbg_watch_follow(dbg);
+        } break;
+        case DBG_PANEL_BREAKPOINTS: {
+          u32 num = (u32)sp_da_size(dbg->breakpoints);
+          dbg->bp_cursor = (top || !num) ? 0 : num - 1;
+        } break;
+        case DBG_PANEL_COUNT: break;
+      }
+    } break;
+    case ACT_PANEL_NEXT: {
+      dbg->panel = (dbg_panel_t)((dbg->panel + 1) % DBG_PANEL_COUNT);
+    } break;
+    case ACT_CONFIRM: {
+      switch (dbg->panel) {
+        case DBG_PANEL_SOURCE: {
+        } break;
+        case DBG_PANEL_SESSION: {
+          if (dbg->session_cursor == DBG_SESSION_EXE) {
+            pick_open(&dbg->pick);
+            dbg_scan(dbg, true);
+          }
+          else {
+            dbg_edit_open(dbg, DBG_EDIT_ARGS, dbg->args);
+          }
+        } break;
+        case DBG_PANEL_WATCHES: {
+          if (dbg->watch_cursor >= dbg->watch_total) {
+            dbg_edit_open(dbg, DBG_EDIT_WATCH, sp_zero_s(sp_str_t));
+          }
+          else if (dbg->watch_cursor >= dbg->watch_first) {
+            dbg_watch_expand_toggle(dbg, (u32)(dbg->watch_cursor - dbg->watch_first));
+          }
+        } break;
+        case DBG_PANEL_BREAKPOINTS: {
+          if (dbg->bp_cursor >= sp_da_size(dbg->breakpoints)) break;
+          dbg_breakpoint_set_active(dbg, dbg->bp_cursor, !dbg->breakpoints[dbg->bp_cursor].active);
+        } break;
+        case DBG_PANEL_COUNT: break;
+      }
     } break;
     case ACT_SCROLL: {
       u32 num_lines = dbg_num_lines(dbg);
@@ -359,6 +485,9 @@ void dbg_apply(dbg_t* dbg, act_t action) {
       if (sp_da_empty(dbg->files)) break;
       dbg_toggle_breakpoint(dbg, dbg->active_file, dbg->cursor.line + 1);
     } break;
+    case ACT_BP_ACTIVE: {
+      dbg_breakpoint_set_active(dbg, action.bp.index, action.bp.active);
+    } break;
     case ACT_RUN: {
       dbg_run(dbg);
     } break;
@@ -372,17 +501,10 @@ void dbg_apply(dbg_t* dbg, act_t action) {
       dbg_close_file(dbg, dbg->active_file);
     } break;
     case ACT_ARGS_EDIT: {
-      dbg->edit.open = true;
-      dbg->edit.target = DBG_EDIT_ARGS;
-      sp_da_clear(dbg->edit.text);
-      sp_for(it, dbg->args.len) {
-        sp_da_push(dbg->edit.text, dbg->args.data[it]);
-      }
+      dbg_edit_open(dbg, DBG_EDIT_ARGS, dbg->args);
     } break;
     case ACT_WATCH_EDIT: {
-      dbg->edit.open = true;
-      dbg->edit.target = DBG_EDIT_WATCH;
-      sp_da_clear(dbg->edit.text);
+      dbg_edit_open(dbg, DBG_EDIT_WATCH, sp_zero_s(sp_str_t));
     } break;
     case ACT_WATCH_TOGGLE: {
       if (action.watch.index >= sp_da_size(dbg->watches)) break;
@@ -398,18 +520,7 @@ void dbg_apply(dbg_t* dbg, act_t action) {
       dbg_watch_window(dbg, dbg->watch_first, dbg->watch_count);
     } break;
     case ACT_WATCH_EXPAND: {
-      if (action.watch.index >= sp_da_size(dbg->watches)) break;
-      dbg_watch_t* row = &dbg->watches[action.watch.index];
-      if (!row->expandable) break;
-      bool* state = sp_ht_getp(dbg->watch_expands, row->id);
-      if (state) {
-        *state = !*state;
-      }
-      else {
-        sp_ht_insert(dbg->watch_expands, row->id, true);
-      }
-      dbg->watch_dirty = true;
-      dbg_watch_window(dbg, dbg->watch_first, dbg->watch_count);
+      dbg_watch_expand_toggle(dbg, action.watch.index);
     } break;
     case ACT_WATCH_VIZ: {
       if (action.watch.index >= sp_da_size(dbg->watches)) break;
@@ -440,6 +551,12 @@ void dbg_apply(dbg_t* dbg, act_t action) {
         case DBG_EDIT_WATCH: {
           if (!sp_str_empty(text)) {
             dbg_watch_expr_add(dbg, sp_str_copy(dbg->mem, text));
+            // The expression lands at the tail; put the cursor on it so the
+            // window slides to show the row that was just added.
+            if (dbg->watch_total) {
+              dbg->watch_cursor = dbg->watch_total - 1;
+              dbg_watch_follow(dbg);
+            }
           }
         } break;
       }
@@ -507,6 +624,11 @@ void dbg_apply(dbg_t* dbg, act_t action) {
     case ACT_PICK_CANCEL: {
       pick_close(&dbg->pick);
     } break;
+  }
+
+  u32 num_bps = (u32)sp_da_size(dbg->breakpoints);
+  if (dbg->bp_cursor >= num_bps) {
+    dbg->bp_cursor = num_bps ? num_bps - 1 : 0;
   }
 
   if (action.kind != ACT_NONE) {
@@ -939,6 +1061,9 @@ void dbg_watch_window(dbg_t* dbg, u64 first, u32 count) {
   if (first >= total) {
     first = total > count ? total - count : 0;
   }
+  if (dbg->watch_cursor > total) {
+    dbg->watch_cursor = total;
+  }
 
   sp_da_clear(dbg->watches);
   dbg_emit_window(dbg, dbg->watch_root, 0, first, first + count, 0);
@@ -953,6 +1078,8 @@ static void dbg_watch_reset(dbg_t* dbg) {
   sp_da_clear(dbg->tops);
   dbg->watch_root = SP_NULLPTR;
   dbg->watch_total = 0;
+  dbg->watch_cursor = 0;
+  dbg->watch_first = 0;
   dbg->watch_dirty = true;
 }
 

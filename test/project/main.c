@@ -81,6 +81,7 @@ static sp_str_t proj_test_bin(sp_str_t root, const c8* binary) {
 
 void proj_test_session(s32* utest_result, dbg_t* dbg, sp_str_t root, const c8* binary, sp_str_t state_path, const c8* keys) {
   dbg_init(dbg, tc.mem, tc.intern);
+  dbg_demo(dbg);
   dbg->root = sp_str_copy(tc.mem, root);
   dbg->binary = proj_test_bin(root, binary);
   proj_attach(dbg, state_path);

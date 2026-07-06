@@ -11,8 +11,9 @@ function arg(name: string): string | undefined {
 
 const root = arg("--root") ?? process.cwd()
 const script = arg("--script")
+const state = arg("--state") ?? ""
 
-const dbg = new Dbg(root)
+const dbg = new Dbg(root, state)
 
 const renderer = await createCliRenderer({
   targetFps: 30,

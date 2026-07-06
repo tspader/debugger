@@ -1,8 +1,8 @@
 import { createEffect, createMemo, For, onCleanup, onMount, Show } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
-import type { LineNumberRenderable, ScrollBoxRenderable, KeyEvent } from "@opentui/core"
-import { Dbg, type Snapshot } from "./ffi"
+import type { BoxRenderable, LineNumberRenderable, ScrollBoxRenderable, KeyEvent } from "@opentui/core"
+import { Dbg, EditTarget, Panel, type Snapshot } from "./ffi"
 import { translateKey } from "./keys"
 import { theme, syntaxStyle } from "./theme"
 
@@ -18,13 +18,20 @@ export function App(props: AppProps) {
   const [state, setState] = createStore<Snapshot>(dbg.snapshot())
 
   let source: ScrollBoxRenderable | undefined
+  let editor: BoxRenderable | undefined
+  let watchRows: BoxRenderable | undefined
 
   const refresh = () => setState(reconcile(dbg.snapshot()))
 
-  // The source viewport height is the core's view_lines; read the computed
-  // layout height rather than guessing from terminal dimensions.
+  // Viewport heights are the core's view_lines/watch_view; read the computed
+  // layout heights rather than guessing from terminal dimensions. While the
+  // welcome screen shows there is no scrollbox to measure, so fall back to
+  // the editor column (minus the tab bar) — a key may be about to open the
+  // first file and its follow-cursor needs view_lines set.
   const syncViewLines = () => {
-    if (source && source.height > 0) dbg.viewLines(source.height)
+    const lines = source?.height ?? (editor ? editor.height - 1 : 0)
+    if (lines > 0) dbg.viewLines(lines)
+    if (watchRows && watchRows.height > 0) dbg.watchViewLines(watchRows.height)
   }
 
   useKeyboard((ev: KeyEvent) => {
@@ -39,6 +46,12 @@ export function App(props: AppProps) {
     syncViewLines()
     dbg.poll()
     refresh()
+    // The scroll effect only reruns when the core's scroll changes, so a
+    // scrollTo clamped against not-yet-measured content (e.g. a script that
+    // jumps right after opening a file) would stick; correct any drift here.
+    if (source && source.scrollTop !== state.scroll) {
+      source.scrollTo({ x: 0, y: state.scroll })
+    }
   }, 50)
   onCleanup(() => clearInterval(poll))
 
@@ -63,6 +76,11 @@ export function App(props: AppProps) {
     return dbg.fileText(state.activeFile)
   })
 
+  const display = (path: string) => {
+    const prefix = props.root.replace(/\/+$/, "") + "/"
+    return path.startsWith(prefix) ? path.slice(prefix.length) : path
+  }
+
   return (
     <box
       width={dimensions().width}
@@ -70,9 +88,19 @@ export function App(props: AppProps) {
       flexDirection="column"
       backgroundColor={theme.bg.app}
     >
-      <TabBar state={state} />
-      <Source state={state} text={fileText()} scrollRef={(r) => (source = r)} />
-      <StatusBar state={state} root={props.root} />
+      <box flexDirection="row" flexGrow={1}>
+        <box ref={(r: BoxRenderable) => (editor = r)} flexDirection="column" flexGrow={1}>
+          <Show
+            when={state.files.length > 0}
+            fallback={<Welcome state={state} />}
+          >
+            <TabBar state={state} />
+            <Source state={state} text={fileText()} scrollRef={(r) => (source = r)} />
+          </Show>
+        </box>
+        <Sidebar state={state} display={display} watchRowsRef={(r) => (watchRows = r)} />
+      </box>
+      <StatusBar state={state} display={display} />
       <Show when={state.pick.open}>
         <PickModal state={state} />
       </Show>
@@ -97,9 +125,37 @@ function TabBar(props: { state: Snapshot }) {
   )
 }
 
-function Source(props: { state: Snapshot; text: string; scrollRef: (r: ScrollBoxRenderable) => void }) {
+function Welcome(props: { state: Snapshot }) {
+  return (
+    <box flexGrow={1} flexDirection="column" alignItems="center" justifyContent="center">
+      <text fg={theme.accent}>dbg</text>
+      <box height={1} />
+      <Show when={props.state.projects.length > 0}>
+        <box flexDirection="column" alignItems="flex-start">
+          <For each={props.state.projects}>
+            {(project) => <text fg={theme.fg.primary}>{project}</text>}
+          </For>
+        </box>
+        <box height={1} />
+      </Show>
+      <box flexDirection="row">
+        <text fg={theme.accent}>space f o</text>
+        <text fg={theme.fg.muted}>{"        "}</text>
+        <text fg={theme.fg.primary}>Open executable</text>
+      </box>
+    </box>
+  )
+}
+
+function Source(props: {
+  state: Snapshot
+  text: string
+  scrollRef: (r: ScrollBoxRenderable | undefined) => void
+}) {
   let scroll: ScrollBoxRenderable | undefined
   let gutter: LineNumberRenderable | undefined
+
+  onCleanup(() => props.scrollRef(undefined))
 
   createEffect(() => {
     props.text // re-assert on content swap even when the scroll value is unchanged
@@ -120,6 +176,11 @@ function Source(props: { state: Snapshot; text: string; scrollRef: (r: ScrollBox
       const sign = signs.get(props.state.currentLine - 1) ?? {}
       signs.set(props.state.currentLine - 1, { ...sign, after: "▶", afterColor: theme.current.arrow })
     }
+    // The gutter widens by the max sign width in each column; pin a blank
+    // sign on line 0 so the layout doesn't shift when the first real sign
+    // (breakpoint dot / stop arrow) appears.
+    const base = signs.get(0) ?? {}
+    signs.set(0, { before: " ", after: " ", ...base })
     gutter.setLineSigns(signs)
 
     const colors = new Map()
@@ -158,24 +219,160 @@ function Source(props: { state: Snapshot; text: string; scrollRef: (r: ScrollBox
   )
 }
 
-function StatusBar(props: { state: Snapshot; root: string }) {
-  const display = (path: string) => {
-    const prefix = props.root.replace(/\/+$/, "") + "/"
-    return path.startsWith(prefix) ? path.slice(prefix.length) : path
-  }
-
+function PanelHeader(props: { title: string; focused: boolean }) {
   return (
-    <box height={1} flexDirection="row" backgroundColor={theme.bg.header} flexShrink={0}>
-      <Show when={props.state.edit.open} fallback={<StatusInfo state={props.state} display={display} />}>
-        <text fg={theme.fg.strong}>{` watch: ${props.state.edit.text}█`}</text>
-      </Show>
+    <box height={1} backgroundColor={theme.bg.header} flexShrink={0}>
+      <text fg={props.focused ? theme.accent : theme.fg.strong}>{` ${props.title}`}</text>
     </box>
   )
 }
 
-function StatusInfo(props: { state: Snapshot; display: (path: string) => string }) {
+function EditInline(props: { text: string }) {
+  return <text fg={theme.fg.strong}>{`${props.text}█`}</text>
+}
+
+function Sidebar(props: {
+  state: Snapshot
+  display: (path: string) => string
+  watchRowsRef: (r: BoxRenderable) => void
+}) {
+  const dimensions = useTerminalDimensions()
+  const width = () => Math.min(48, Math.floor(dimensions().width * 0.34))
+
   return (
-    <>
+    <box width={width()} flexDirection="column" backgroundColor={theme.bg.panel} flexShrink={0}>
+      <Session state={props.state} display={props.display} />
+      <Watches state={props.state} rowsRef={props.watchRowsRef} />
+      <Breakpoints state={props.state} />
+    </box>
+  )
+}
+
+function Session(props: { state: Snapshot; display: (path: string) => string }) {
+  const focused = () => props.state.panel === Panel.Session
+  const rowBg = (row: number) => (focused() && props.state.sessionCursor === row ? theme.pickSelected : undefined)
+  const argsEditing = () => props.state.edit.open && props.state.edit.target === EditTarget.Args
+
+  return (
+    <box flexDirection="column" flexShrink={0}>
+      <PanelHeader title="Session" focused={focused()} />
+      <box height={1} flexDirection="row" backgroundColor={rowBg(0)}>
+        <box width={12} flexShrink={0}>
+          <text fg={theme.fg.muted}>{" Executable"}</text>
+        </box>
+        <text fg={theme.fg.code}>
+          {props.state.binary ? props.display(props.state.binary) : "none"}
+        </text>
+      </box>
+      <box height={1} flexDirection="row" backgroundColor={rowBg(1)}>
+        <box width={12} flexShrink={0}>
+          <text fg={theme.fg.muted}>{" Arguments"}</text>
+        </box>
+        <Show when={argsEditing()} fallback={<text fg={theme.fg.code}>{props.state.args}</text>}>
+          <EditInline text={props.state.edit.text} />
+        </Show>
+      </box>
+    </box>
+  )
+}
+
+function Watches(props: { state: Snapshot; rowsRef: (r: BoxRenderable) => void }) {
+  const focused = () => props.state.panel === Panel.Watches
+  const watchEditing = () => props.state.edit.open && props.state.edit.target === EditTarget.Watch
+  const addSelected = () => focused() && props.state.watch.cursor >= props.state.watch.total
+
+  return (
+    <box flexDirection="column" flexGrow={3} flexBasis={0} overflow="hidden">
+      <PanelHeader title="Watch" focused={focused()} />
+      <box height={1} flexDirection="row" flexShrink={0}>
+        <box width="34%">
+          <text fg={theme.fg.muted}>{" Name"}</text>
+        </box>
+        <box width="26%">
+          <text fg={theme.fg.muted}>Type</text>
+        </box>
+        <text fg={theme.fg.muted}>Value</text>
+      </box>
+      <box
+        ref={props.rowsRef}
+        flexDirection="column"
+        flexGrow={1}
+        overflow="hidden"
+      >
+        <For each={props.state.watch.rows}>
+          {(row, index) => {
+            const selected = () => focused() && props.state.watch.first + index() === props.state.watch.cursor
+            const marker = () => (row.expandable ? (row.expanded ? "-" : "+") : " ")
+            return (
+              <box height={1} flexDirection="row" flexShrink={0} backgroundColor={selected() ? theme.pickSelected : undefined}>
+                <box width="34%" overflow="hidden">
+                  <text fg={theme.fg.primary}>
+                    {` ${"  ".repeat(row.depth)}${marker()} ${row.name}`}
+                  </text>
+                </box>
+                <box width="26%" overflow="hidden">
+                  <text fg={theme.fg.muted}>{row.type}</text>
+                </box>
+                <box flexGrow={1} overflow="hidden">
+                  <text fg={theme.fg.code}>{row.value}</text>
+                </box>
+              </box>
+            )
+          }}
+        </For>
+      </box>
+      <box
+        height={1}
+        flexDirection="row"
+        flexShrink={0}
+        backgroundColor={addSelected() ? theme.pickSelected : undefined}
+      >
+        <Show when={watchEditing()} fallback={<text fg={theme.fg.muted}>{" Add item to watch"}</text>}>
+          <text fg={theme.fg.muted}>{" watch: "}</text>
+          <EditInline text={props.state.edit.text} />
+        </Show>
+      </box>
+    </box>
+  )
+}
+
+function Breakpoints(props: { state: Snapshot }) {
+  const focused = () => props.state.panel === Panel.Breakpoints
+
+  return (
+    <box flexDirection="column" flexGrow={2} flexBasis={0} overflow="hidden">
+      <PanelHeader title="Breakpoints" focused={focused()} />
+      <box flexDirection="column" flexGrow={1} overflow="hidden">
+        <For each={props.state.breakpoints}>
+          {(bp, index) => {
+            const selected = () => focused() && props.state.bpCursor === index()
+            return (
+              <box height={1} flexDirection="row" flexShrink={0} backgroundColor={selected() ? theme.pickSelected : undefined}>
+                <text fg={bp.active ? theme.accent : theme.fg.muted}>{bp.active ? " [✓] " : " [ ] "}</text>
+                <text fg={bp.active ? theme.danger : theme.fg.muted}>{"● "}</text>
+                <box flexGrow={1} flexDirection="row" overflow="hidden">
+                  <text fg={theme.fg.primary}>
+                    {`${props.state.files[bp.file]?.name ?? "?"}, line ${bp.line}`}
+                  </text>
+                  <Show when={bp.condition}>
+                    <text fg={theme.fg.muted}>{`  ${bp.condition}`}</text>
+                  </Show>
+                </box>
+                <Show when={bp.hits > 0}>
+                  <text fg={theme.fg.primary}>{`${bp.hits} `}</text>
+                </Show>
+              </box>
+            )
+          }}
+        </For>
+      </box>
+    </box>
+  )
+}
+
+function StatusBar(props: { state: Snapshot; display: (path: string) => string }) {
+  return (
+    <box height={1} flexDirection="row" backgroundColor={theme.bg.header} flexShrink={0}>
       <text fg={theme.accent} bg={theme.bg.header}>
         {" dbg "}
       </text>
@@ -186,7 +383,7 @@ function StatusInfo(props: { state: Snapshot; display: (path: string) => string 
       <text fg={theme.fg.muted} bg={theme.bg.header}>
         {`Ln ${props.state.cursorLine + 1}, Col ${props.state.cursorCol + 1} `}
       </text>
-    </>
+    </box>
   )
 }
 

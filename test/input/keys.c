@@ -142,13 +142,63 @@ UTEST_F(in, edit_escape_cancels) {
   });
 }
 
-UTEST_F(in, enter_escape_ignored_in_normal) {
+UTEST_F(in, enter_confirms_escape_ignored_in_normal) {
   run_in_test(&ur, (in_test_t) {
     .keys = "<cr><esc>j",
     .expect = {
-      { .kind = ACT_NONE },
+      { .kind = ACT_CONFIRM },
       { .kind = ACT_NONE },
       { .kind = ACT_CURSOR_MOVE, .dy = 1 },
+    },
+  });
+}
+
+UTEST_F(in, tab_cycles_panel) {
+  run_in_test(&ur, (in_test_t) {
+    .keys = "<tab>",
+    .expect = {
+      { .kind = ACT_PANEL_NEXT },
+    },
+  });
+}
+
+UTEST_F(in, gg_jumps_top) {
+  run_in_test(&ur, (in_test_t) {
+    .keys = "gg",
+    .expect = {
+      { .kind = ACT_NONE },
+      { .kind = ACT_CURSOR_TOP },
+    },
+  });
+}
+
+UTEST_F(in, G_jumps_bottom) {
+  run_in_test(&ur, (in_test_t) {
+    .keys = "G",
+    .expect = {
+      { .kind = ACT_CURSOR_BOTTOM },
+    },
+  });
+}
+
+UTEST_F(in, g_then_other_key_resets) {
+  run_in_test(&ur, (in_test_t) {
+    .keys = "gjg",
+    .expect = {
+      { .kind = ACT_NONE },
+      { .kind = ACT_NONE },
+      { .kind = ACT_NONE },
+    },
+  });
+}
+
+UTEST_F(in, g_leader_g_does_not_jump) {
+  run_in_test(&ur, (in_test_t) {
+    .keys = "g<space>g",
+    .expect = {
+      { .kind = ACT_NONE },
+      { .kind = ACT_NONE },
+      { .kind = ACT_NONE },
     },
   });
 }

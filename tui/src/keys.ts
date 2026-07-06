@@ -9,6 +9,7 @@ const SPECIAL: Record<string, number> = {
   backspace: Key.Backspace,
   up: Key.Up,
   down: Key.Down,
+  tab: Key.Tab,
   space: 0x20,
 }
 

@@ -74,6 +74,22 @@ typedef struct {
   u32 col;
 } dbg_cursor_t;
 
+// Keyboard focus cycles through these with ACT_PANEL_NEXT; ACT_CURSOR_MOVE,
+// ACT_CURSOR_TOP/BOTTOM, and ACT_CONFIRM route to the focused panel.
+typedef enum {
+  DBG_PANEL_SOURCE,
+  DBG_PANEL_SESSION,
+  DBG_PANEL_WATCHES,
+  DBG_PANEL_BREAKPOINTS,
+  DBG_PANEL_COUNT,
+} dbg_panel_t;
+
+typedef enum {
+  DBG_SESSION_EXE,
+  DBG_SESSION_ARGS,
+  DBG_SESSION_COUNT,
+} dbg_session_row_t;
+
 typedef enum {
   DBG_EDIT_ARGS,
   DBG_EDIT_WATCH,
@@ -98,6 +114,12 @@ typedef struct {
   dbg_cursor_t cursor;
   u32 scroll;
   u32 view_lines;
+  dbg_panel_t panel;
+  u32 session_cursor;
+  u32 bp_cursor;
+  // Cursor over the flattened watch rows; watch_total is the "add" row.
+  u64 watch_cursor;
+  u32 watch_view;
   pick_t pick;
   sp_str_t binary;
   sp_str_t root;
@@ -127,6 +149,7 @@ typedef struct {
 } dbg_t;
 
 void              dbg_init(dbg_t* dbg, sp_mem_t mem, sp_intern_t* intern);
+void              dbg_demo(dbg_t* dbg);
 dbg_file_t*       dbg_active_file(dbg_t* dbg);
 dbg_breakpoint_t* dbg_find_breakpoint(dbg_t* dbg, u32 file, u32 line);
 void              dbg_toggle_breakpoint(dbg_t* dbg, u32 file, u32 line);
@@ -156,6 +179,7 @@ sp_str_t          proj_default_path(sp_mem_t mem);
 void              proj_attach(dbg_t* dbg, sp_str_t path);
 void              proj_restore(dbg_t* dbg);
 void              proj_sync(dbg_t* dbg);
+void              proj_scan(dbg_t* dbg);
 void              proj_list(dbg_t* dbg);
 
 #endif

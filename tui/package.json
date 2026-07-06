@@ -1,7 +1,10 @@
 {
-  "name": "dbg-tui",
+  "name": "dbg",
   "private": true,
   "type": "module",
+  "bin": {
+    "dbg": "src/index.tsx"
+  },
   "scripts": {
     "start": "bun run src/index.tsx",
     "typecheck": "tsc --noEmit"

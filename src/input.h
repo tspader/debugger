@@ -10,6 +10,7 @@ typedef enum {
   IN_KEY_BACKSPACE,
   IN_KEY_UP,
   IN_KEY_DOWN,
+  IN_KEY_TAB,
 } in_key_code_t;
 
 typedef struct {
@@ -36,6 +37,7 @@ typedef struct {
   u32 leader;
   c8 seq [IN_SEQ_CAP];
   u32 seq_len;
+  c8 pending;
 } in_t;
 
 void  in_init(in_t* in);

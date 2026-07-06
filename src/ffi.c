@@ -23,7 +23,7 @@ static dbg_file_t* ffi_file(ffi_t* ffi, u32 file) {
   return &ffi->dbg.files[file];
 }
 
-ffi_t* ffi_new(const c8* root) {
+ffi_t* ffi_new(const c8* root, const c8* state) {
   sp_mem_heap_t* heap = sp_mem_heap_new();
   sp_mem_t mem = sp_mem_heap_as_allocator(heap);
 
@@ -38,6 +38,12 @@ ffi_t* ffi_new(const c8* root) {
   if (root && root[0]) {
     ffi->dbg.root = sp_str_copy(mem, sp_cstr_as_str(root));
   }
+
+  sp_str_t state_path = (state && state[0])
+    ? sp_str_copy(mem, sp_cstr_as_str(state))
+    : proj_default_path(mem);
+  proj_attach(&ffi->dbg, state_path);
+  proj_scan(&ffi->dbg);
   return ffi;
 }
 
@@ -74,6 +80,18 @@ void ffi_poll(ffi_t* ffi) {
 
 void ffi_view_lines(ffi_t* ffi, u32 lines) {
   ffi->dbg.view_lines = lines;
+}
+
+void ffi_watch_view_lines(ffi_t* ffi, u32 lines) {
+  ffi->dbg.watch_view = lines;
+}
+
+u32 ffi_panel(ffi_t* ffi) {
+  return (u32)ffi->dbg.panel;
+}
+
+u32 ffi_session_cursor(ffi_t* ffi) {
+  return ffi->dbg.session_cursor;
 }
 
 u32 ffi_num_files(ffi_t* ffi) {
@@ -128,6 +146,71 @@ u32 ffi_breakpoint_line(ffi_t* ffi, u32 index) {
 bool ffi_breakpoint_active(ffi_t* ffi, u32 index) {
   if (index >= sp_da_size(ffi->dbg.breakpoints)) return false;
   return ffi->dbg.breakpoints[index].active;
+}
+
+const c8* ffi_breakpoint_condition(ffi_t* ffi, u32 index) {
+  if (index >= sp_da_size(ffi->dbg.breakpoints)) return "";
+  return ffi_cstr(ffi, ffi->dbg.breakpoints[index].condition);
+}
+
+u32 ffi_breakpoint_hits(ffi_t* ffi, u32 index) {
+  if (index >= sp_da_size(ffi->dbg.breakpoints)) return 0;
+  return ffi->dbg.breakpoints[index].hit_count;
+}
+
+u32 ffi_bp_cursor(ffi_t* ffi) {
+  return ffi->dbg.bp_cursor;
+}
+
+static dbg_watch_t* ffi_watch(ffi_t* ffi, u32 index) {
+  if (index >= sp_da_size(ffi->dbg.watches)) return SP_NULLPTR;
+  return &ffi->dbg.watches[index];
+}
+
+u32 ffi_num_watches(ffi_t* ffi) {
+  return (u32)sp_da_size(ffi->dbg.watches);
+}
+
+u32 ffi_watch_first(ffi_t* ffi) {
+  return (u32)ffi->dbg.watch_first;
+}
+
+u32 ffi_watch_total(ffi_t* ffi) {
+  return (u32)ffi->dbg.watch_total;
+}
+
+u32 ffi_watch_cursor(ffi_t* ffi) {
+  return (u32)ffi->dbg.watch_cursor;
+}
+
+const c8* ffi_watch_name(ffi_t* ffi, u32 index) {
+  dbg_watch_t* watch = ffi_watch(ffi, index);
+  return watch ? ffi_cstr(ffi, watch->name) : "";
+}
+
+const c8* ffi_watch_type(ffi_t* ffi, u32 index) {
+  dbg_watch_t* watch = ffi_watch(ffi, index);
+  return watch ? ffi_cstr(ffi, watch->type) : "";
+}
+
+const c8* ffi_watch_value(ffi_t* ffi, u32 index) {
+  dbg_watch_t* watch = ffi_watch(ffi, index);
+  return watch ? ffi_cstr(ffi, watch->value) : "";
+}
+
+u32 ffi_watch_depth(ffi_t* ffi, u32 index) {
+  dbg_watch_t* watch = ffi_watch(ffi, index);
+  return watch ? watch->depth : 0;
+}
+
+bool ffi_watch_expandable(ffi_t* ffi, u32 index) {
+  dbg_watch_t* watch = ffi_watch(ffi, index);
+  return watch ? watch->expandable : false;
+}
+
+bool ffi_watch_expanded(ffi_t* ffi, u32 index) {
+  dbg_watch_t* watch = ffi_watch(ffi, index);
+  return watch ? watch->expanded : false;
 }
 
 bool ffi_pick_open(ffi_t* ffi) {
@@ -191,6 +274,10 @@ bool ffi_edit_open(ffi_t* ffi) {
   return ffi->dbg.edit.open;
 }
 
+u32 ffi_edit_target(ffi_t* ffi) {
+  return (u32)ffi->dbg.edit.target;
+}
+
 const c8* ffi_edit_text(ffi_t* ffi) {
   sp_str_t text = {
     .data = ffi->dbg.edit.text,
@@ -203,10 +290,23 @@ const c8* ffi_binary(ffi_t* ffi) {
   return ffi_cstr(ffi, ffi->dbg.binary);
 }
 
+const c8* ffi_args(ffi_t* ffi) {
+  return ffi_cstr(ffi, ffi->dbg.args);
+}
+
 u32 ffi_current_file(ffi_t* ffi) {
   return ffi->dbg.current_file;
 }
 
 u32 ffi_current_line(ffi_t* ffi) {
   return ffi->dbg.current_line;
+}
+
+u32 ffi_num_projects(ffi_t* ffi) {
+  return (u32)sp_da_size(ffi->dbg.projects);
+}
+
+const c8* ffi_project(ffi_t* ffi, u32 index) {
+  if (index >= sp_da_size(ffi->dbg.projects)) return "";
+  return ffi_cstr(ffi, ffi->dbg.projects[index]);
 }

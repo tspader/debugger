@@ -21,6 +21,7 @@ void in_init(in_t* in) {
 static void in_reset(in_t* in) {
   in->mode = IN_MODE_NORMAL;
   in->seq_len = 0;
+  in->pending = 0;
 }
 
 static bool in_printable(in_key_t key) {
@@ -90,13 +91,32 @@ static act_t in_key_leader(in_t* in, in_key_t key) {
 static act_t in_key_normal(in_t* in, in_key_t key) {
   act_t act = sp_zero;
 
+  c8 pending = in->pending;
+  in->pending = 0;
+
   if (key.code == in->leader && !key.ctrl && !key.alt) {
     in->mode = IN_MODE_LEADER;
     in->seq_len = 0;
     return act;
   }
 
+  if (key.code == IN_KEY_TAB && !key.ctrl && !key.alt) {
+    act.kind = ACT_PANEL_NEXT;
+    return act;
+  }
+  if (key.code == IN_KEY_ENTER && !key.ctrl && !key.alt) {
+    act.kind = ACT_CONFIRM;
+    return act;
+  }
+
   if (!in_printable(key)) return act;
+
+  if (pending == 'g') {
+    if ((c8)key.code == 'g') {
+      act.kind = ACT_CURSOR_TOP;
+    }
+    return act;
+  }
 
   switch ((c8)key.code) {
     case 'h': {
@@ -129,6 +149,12 @@ static act_t in_key_normal(in_t* in, in_key_t key) {
     } break;
     case 'w': {
       act.kind = ACT_WATCH_EDIT;
+    } break;
+    case 'g': {
+      in->pending = 'g';
+    } break;
+    case 'G': {
+      act.kind = ACT_CURSOR_BOTTOM;
     } break;
   }
   return act;

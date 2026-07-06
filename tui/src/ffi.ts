@@ -8,6 +8,21 @@ export const Key = {
   Backspace: 258,
   Up: 259,
   Down: 260,
+  Tab: 261,
+} as const
+
+// Mirrors dbg_panel_t in src/dbg.h.
+export const Panel = {
+  Source: 0,
+  Session: 1,
+  Watches: 2,
+  Breakpoints: 3,
+} as const
+
+// Mirrors dbg_edit_target_t in src/dbg.h.
+export const EditTarget = {
+  Args: 0,
+  Watch: 1,
 } as const
 
 const TRIPLES: Record<string, string> = { x64: "x86_64-linux-gnu", arm64: "aarch64-linux-gnu" }
@@ -22,11 +37,14 @@ function libPath(): string {
 // read below is copied before the next mutating call can invalidate the C
 // side's arena. Switching a return to FFIType.ptr for perf would break that.
 const lib = dlopen(libPath(), {
-  ffi_new: { args: [FFIType.cstring], returns: FFIType.ptr },
+  ffi_new: { args: [FFIType.cstring, FFIType.cstring], returns: FFIType.ptr },
   ffi_key: { args: [FFIType.ptr, FFIType.u32, FFIType.bool, FFIType.bool], returns: FFIType.void },
   ffi_keys: { args: [FFIType.ptr, FFIType.cstring], returns: FFIType.bool },
   ffi_poll: { args: [FFIType.ptr], returns: FFIType.void },
   ffi_view_lines: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.void },
+  ffi_watch_view_lines: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.void },
+  ffi_panel: { args: [FFIType.ptr], returns: FFIType.u32 },
+  ffi_session_cursor: { args: [FFIType.ptr], returns: FFIType.u32 },
   ffi_num_files: { args: [FFIType.ptr], returns: FFIType.u32 },
   ffi_active_file: { args: [FFIType.ptr], returns: FFIType.u32 },
   ffi_file_name: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.cstring },
@@ -39,6 +57,19 @@ const lib = dlopen(libPath(), {
   ffi_breakpoint_file: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.u32 },
   ffi_breakpoint_line: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.u32 },
   ffi_breakpoint_active: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.bool },
+  ffi_breakpoint_condition: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.cstring },
+  ffi_breakpoint_hits: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.u32 },
+  ffi_bp_cursor: { args: [FFIType.ptr], returns: FFIType.u32 },
+  ffi_num_watches: { args: [FFIType.ptr], returns: FFIType.u32 },
+  ffi_watch_first: { args: [FFIType.ptr], returns: FFIType.u32 },
+  ffi_watch_total: { args: [FFIType.ptr], returns: FFIType.u32 },
+  ffi_watch_cursor: { args: [FFIType.ptr], returns: FFIType.u32 },
+  ffi_watch_name: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.cstring },
+  ffi_watch_type: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.cstring },
+  ffi_watch_value: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.cstring },
+  ffi_watch_depth: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.u32 },
+  ffi_watch_expandable: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.bool },
+  ffi_watch_expanded: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.bool },
   ffi_pick_open: { args: [FFIType.ptr], returns: FFIType.bool },
   ffi_pick_query: { args: [FFIType.ptr], returns: FFIType.cstring },
   ffi_pick_preview: { args: [FFIType.ptr], returns: FFIType.cstring },
@@ -46,15 +77,28 @@ const lib = dlopen(libPath(), {
   ffi_pick_match: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.cstring },
   ffi_pick_cursor: { args: [FFIType.ptr], returns: FFIType.u32 },
   ffi_edit_open: { args: [FFIType.ptr], returns: FFIType.bool },
+  ffi_edit_target: { args: [FFIType.ptr], returns: FFIType.u32 },
   ffi_edit_text: { args: [FFIType.ptr], returns: FFIType.cstring },
   ffi_binary: { args: [FFIType.ptr], returns: FFIType.cstring },
+  ffi_args: { args: [FFIType.ptr], returns: FFIType.cstring },
   ffi_current_file: { args: [FFIType.ptr], returns: FFIType.u32 },
   ffi_current_line: { args: [FFIType.ptr], returns: FFIType.u32 },
+  ffi_num_projects: { args: [FFIType.ptr], returns: FFIType.u32 },
+  ffi_project: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.cstring },
 }).symbols
 
 const cstr = (s: string) => Buffer.from(s + "\0")
 
 export const PICK_ROWS = 12
+
+export interface WatchRow {
+  name: string
+  type: string
+  value: string
+  depth: number
+  expandable: boolean
+  expanded: boolean
+}
 
 export interface Snapshot {
   files: { name: string; path: string }[]
@@ -62,7 +106,16 @@ export interface Snapshot {
   cursorLine: number // 0-based
   cursorCol: number
   scroll: number
-  breakpoints: { file: number; line: number; active: boolean }[] // line 1-based
+  panel: number
+  sessionCursor: number
+  breakpoints: { file: number; line: number; active: boolean; condition: string; hits: number }[] // line 1-based
+  bpCursor: number
+  watch: {
+    first: number
+    total: number
+    cursor: number // == total addresses the trailing add row
+    rows: WatchRow[]
+  }
   pick: {
     open: boolean
     query: string
@@ -72,17 +125,19 @@ export interface Snapshot {
     rows: { index: number; label: string }[]
     preview: string
   }
-  edit: { open: boolean; text: string }
+  edit: { open: boolean; target: number; text: string }
   binary: string
+  args: string
   currentFile: number
   currentLine: number // 1-based, 0 = none
+  projects: string[]
 }
 
 export class Dbg {
   private handle: Pointer
 
-  constructor(root: string) {
-    const handle = lib.ffi_new(cstr(root))
+  constructor(root: string, state = "") {
+    const handle = lib.ffi_new(cstr(root), cstr(state))
     if (!handle) throw new Error("ffi_new failed")
     this.handle = handle
   }
@@ -103,6 +158,10 @@ export class Dbg {
     lib.ffi_view_lines(this.handle, lines)
   }
 
+  watchViewLines(lines: number) {
+    lib.ffi_watch_view_lines(this.handle, lines)
+  }
+
   fileText(file: number): string {
     return lib.ffi_file_text(this.handle, file).toString()
   }
@@ -120,6 +179,20 @@ export class Dbg {
         file: lib.ffi_breakpoint_file(h, it),
         line: lib.ffi_breakpoint_line(h, it),
         active: lib.ffi_breakpoint_active(h, it),
+        condition: lib.ffi_breakpoint_condition(h, it).toString(),
+        hits: lib.ffi_breakpoint_hits(h, it),
+      })
+    }
+
+    const watchRows: WatchRow[] = []
+    for (let it = 0; it < lib.ffi_num_watches(h); it++) {
+      watchRows.push({
+        name: lib.ffi_watch_name(h, it).toString(),
+        type: lib.ffi_watch_type(h, it).toString(),
+        value: lib.ffi_watch_value(h, it).toString(),
+        depth: lib.ffi_watch_depth(h, it),
+        expandable: lib.ffi_watch_expandable(h, it),
+        expanded: lib.ffi_watch_expanded(h, it),
       })
     }
 
@@ -136,13 +209,27 @@ export class Dbg {
       rows.push({ index: it, label: lib.ffi_pick_match(h, it).toString() })
     }
 
+    const projects = []
+    for (let it = 0; it < lib.ffi_num_projects(h); it++) {
+      projects.push(lib.ffi_project(h, it).toString())
+    }
+
     return {
       files,
       activeFile: lib.ffi_active_file(h),
       cursorLine: lib.ffi_cursor_line(h),
       cursorCol: lib.ffi_cursor_col(h),
       scroll: lib.ffi_scroll(h),
+      panel: lib.ffi_panel(h),
+      sessionCursor: lib.ffi_session_cursor(h),
       breakpoints,
+      bpCursor: lib.ffi_bp_cursor(h),
+      watch: {
+        first: lib.ffi_watch_first(h),
+        total: lib.ffi_watch_total(h),
+        cursor: lib.ffi_watch_cursor(h),
+        rows: watchRows,
+      },
       pick: {
         open,
         query: open ? lib.ffi_pick_query(h).toString() : "",
@@ -152,10 +239,16 @@ export class Dbg {
         rows,
         preview: open ? lib.ffi_pick_preview(h).toString() : "",
       },
-      edit: { open: lib.ffi_edit_open(h), text: lib.ffi_edit_text(h).toString() },
+      edit: {
+        open: lib.ffi_edit_open(h),
+        target: lib.ffi_edit_target(h),
+        text: lib.ffi_edit_text(h).toString(),
+      },
       binary: lib.ffi_binary(h).toString(),
+      args: lib.ffi_args(h).toString(),
       currentFile: lib.ffi_current_file(h),
       currentLine: lib.ffi_current_line(h),
+      projects,
     }
   }
 }

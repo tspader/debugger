@@ -82,6 +82,8 @@ static state_project_t proj_capture(dbg_t* dbg, sp_mem_t mem) {
 
 void proj_sync(dbg_t* dbg) {
   if (sp_str_empty(dbg->proj.path)) return;
+  // Projects are keyed by binary; without one there is nothing to record.
+  if (sp_str_empty(dbg->binary)) return;
 
   sp_mem_arena_marker_t marker = sp_mem_begin_scratch();
   sp_mem_t scratch = sp_mem_get_scratch();
@@ -226,7 +228,7 @@ void proj_attach(dbg_t* dbg, sp_str_t path) {
   proj_sync(dbg);
 }
 
-void proj_list(dbg_t* dbg) {
+void proj_scan(dbg_t* dbg) {
   sp_da_clear(dbg->projects);
   if (sp_str_empty(dbg->proj.path)) return;
 
@@ -242,6 +244,10 @@ void proj_list(dbg_t* dbg) {
   }
 
   sp_mem_end_scratch(marker);
+}
+
+void proj_list(dbg_t* dbg) {
+  proj_scan(dbg);
 
   sp_da_for(dbg->projects, it) {
     pick_add(&dbg->pick, (pick_entry_t) {
