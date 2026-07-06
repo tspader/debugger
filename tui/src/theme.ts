@@ -1,31 +1,31 @@
 import { RGBA } from "@opentui/core"
 import { SyntaxStyle } from "@opentui/core"
 
-// Mirrors ui_theme in src/ui.c.
 export const theme = {
   bg: {
-    app: "#1e1e1e",
-    panel: "#252526",
-    header: "#2d2d30",
-  },
-  border: {
-    strong: "#3f3f46",
-    subtle: "#2d2d30",
+    app: "#0a0a0a",
+    panel: "#141414",
+    element: "#232323",
   },
   fg: {
-    strong: "#ffffff",
-    primary: "#cccccc",
-    muted: "#858585",
+    strong: "#eeeeee",
+    primary: "#c8c8c8",
+    muted: "#808080",
     code: "#d4d4d4",
   },
-  danger: "#e51400",
-  accent: "#007acc",
+  accent: "#63a088",
+  danger: "#e06c75",
+  bar: "#2e2e2e",
   current: {
-    arrow: "#ffcc00",
-    line: RGBA.fromInts(255, 235, 120, 24),
+    arrow: "#e5c07b",
+    line: RGBA.fromInts(229, 192, 123, 20),
   },
-  cursorLine: RGBA.fromInts(255, 255, 255, 16),
-  pickSelected: RGBA.fromInts(0, 122, 204, 70),
+  cursorLine: RGBA.fromInts(255, 255, 255, 14),
+  selected: {
+    bg: "#63a088",
+    fg: "#0a0a0a",
+  },
+  backdrop: RGBA.fromInts(0, 0, 0, 150),
 }
 
 // Mirrors ui_token_colors in src/ui.c, keyed by tree-sitter capture base
@@ -44,7 +44,7 @@ export const syntaxStyle = SyntaxStyle.fromStyles({
   string: { fg: RGBA.fromHex("#ce9178") },
   character: { fg: RGBA.fromHex("#ce9178") },
   number: { fg: RGBA.fromHex("#b5cea8") },
-  comment: { fg: RGBA.fromHex("#6a9955") },
+  comment: { fg: RGBA.fromHex("#6a9955"), italic: true },
   "keyword.directive": { fg: RGBA.fromHex("#c586c0") },
   "keyword.import": { fg: RGBA.fromHex("#c586c0") },
   constant: { fg: RGBA.fromHex("#4fc1ff") },

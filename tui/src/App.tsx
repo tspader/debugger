@@ -1,6 +1,7 @@
 import { createEffect, createMemo, For, onCleanup, onMount, Show } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
+import { TextAttributes } from "@opentui/core"
 import type { BoxRenderable, LineNumberRenderable, ScrollBoxRenderable, KeyEvent } from "@opentui/core"
 import { Dbg, EditTarget, Panel, type Snapshot } from "./ffi"
 import { translateKey } from "./keys"
@@ -110,16 +111,20 @@ export function App(props: AppProps) {
 
 function TabBar(props: { state: Snapshot }) {
   return (
-    <box height={1} flexDirection="row" backgroundColor={theme.bg.panel} flexShrink={0}>
+    <box height={1} flexDirection="row" flexShrink={0} paddingLeft={1}>
       <For each={props.state.files}>
-        {(file, index) => (
-          <text
-            fg={index() === props.state.activeFile ? theme.fg.strong : theme.fg.muted}
-            bg={index() === props.state.activeFile ? theme.bg.header : theme.bg.panel}
-          >
-            {` ${file.name} `}
-          </text>
-        )}
+        {(file, index) => {
+          const active = () => index() === props.state.activeFile
+          return (
+            <text
+              fg={active() ? theme.fg.strong : theme.fg.muted}
+              bg={active() ? theme.bg.element : undefined}
+              attributes={active() ? TextAttributes.BOLD : TextAttributes.NONE}
+            >
+              {` ${file.name} `}
+            </text>
+          )
+        }}
       </For>
     </box>
   )
@@ -128,20 +133,21 @@ function TabBar(props: { state: Snapshot }) {
 function Welcome(props: { state: Snapshot }) {
   return (
     <box flexGrow={1} flexDirection="column" alignItems="center" justifyContent="center">
-      <text fg={theme.accent}>dbg</text>
+      <text fg={theme.accent} attributes={TextAttributes.BOLD}>
+        dbg
+      </text>
       <box height={1} />
       <Show when={props.state.projects.length > 0}>
         <box flexDirection="column" alignItems="flex-start">
           <For each={props.state.projects}>
-            {(project) => <text fg={theme.fg.primary}>{project}</text>}
+            {(project) => <text fg={theme.fg.muted}>{project}</text>}
           </For>
         </box>
         <box height={1} />
       </Show>
       <box flexDirection="row">
         <text fg={theme.accent}>space f o</text>
-        <text fg={theme.fg.muted}>{"        "}</text>
-        <text fg={theme.fg.primary}>Open executable</text>
+        <text fg={theme.fg.muted}>{"        Open executable"}</text>
       </box>
     </box>
   )
@@ -221,8 +227,11 @@ function Source(props: {
 
 function PanelHeader(props: { title: string; focused: boolean }) {
   return (
-    <box height={1} backgroundColor={theme.bg.header} flexShrink={0}>
-      <text fg={props.focused ? theme.accent : theme.fg.strong}>{` ${props.title}`}</text>
+    <box height={1} flexDirection="row" flexShrink={0}>
+      <text fg={props.focused ? theme.accent : theme.bar}>{"┃ "}</text>
+      <text fg={theme.fg.strong} attributes={TextAttributes.BOLD}>
+        {props.title}
+      </text>
     </box>
   )
 }
@@ -240,7 +249,14 @@ function Sidebar(props: {
   const width = () => Math.min(48, Math.floor(dimensions().width * 0.34))
 
   return (
-    <box width={width()} flexDirection="column" backgroundColor={theme.bg.panel} flexShrink={0}>
+    <box
+      width={width()}
+      flexDirection="column"
+      backgroundColor={theme.bg.panel}
+      flexShrink={0}
+      paddingTop={1}
+      gap={1}
+    >
       <Session state={props.state} display={props.display} />
       <Watches state={props.state} rowsRef={props.watchRowsRef} />
       <Stack state={props.state} />
@@ -251,25 +267,25 @@ function Sidebar(props: {
 
 function Session(props: { state: Snapshot; display: (path: string) => string }) {
   const focused = () => props.state.panel === Panel.Session
-  const rowBg = (row: number) => (focused() && props.state.sessionCursor === row ? theme.pickSelected : undefined)
+  const rowBg = (row: number) => (focused() && props.state.sessionCursor === row ? theme.bg.element : undefined)
   const argsEditing = () => props.state.edit.open && props.state.edit.target === EditTarget.Args
 
   return (
     <box flexDirection="column" flexShrink={0}>
       <PanelHeader title="Session" focused={focused()} />
-      <box height={1} flexDirection="row" backgroundColor={rowBg(0)}>
-        <box width={12} flexShrink={0}>
-          <text fg={theme.fg.muted}>{" Executable"}</text>
+      <box height={1} flexDirection="row" backgroundColor={rowBg(0)} paddingLeft={2}>
+        <box width={11} flexShrink={0}>
+          <text fg={theme.fg.muted}>Executable</text>
         </box>
-        <text fg={theme.fg.code}>
+        <text fg={theme.fg.primary}>
           {props.state.binary ? props.display(props.state.binary) : "none"}
         </text>
       </box>
-      <box height={1} flexDirection="row" backgroundColor={rowBg(1)}>
-        <box width={12} flexShrink={0}>
-          <text fg={theme.fg.muted}>{" Arguments"}</text>
+      <box height={1} flexDirection="row" backgroundColor={rowBg(1)} paddingLeft={2}>
+        <box width={11} flexShrink={0}>
+          <text fg={theme.fg.muted}>Arguments</text>
         </box>
-        <Show when={argsEditing()} fallback={<text fg={theme.fg.code}>{props.state.args}</text>}>
+        <Show when={argsEditing()} fallback={<text fg={theme.fg.primary}>{props.state.args}</text>}>
           <EditInline text={props.state.edit.text} />
         </Show>
       </box>
@@ -285,11 +301,11 @@ function Watches(props: { state: Snapshot; rowsRef: (r: BoxRenderable) => void }
   return (
     <box flexDirection="column" flexGrow={3} flexBasis={0} overflow="hidden">
       <PanelHeader title="Watch" focused={focused()} />
-      <box height={1} flexDirection="row" flexShrink={0}>
-        <box width="34%">
-          <text fg={theme.fg.muted}>{" Name"}</text>
+      <box height={1} flexDirection="row" flexShrink={0} paddingLeft={2}>
+        <box width="34%" marginRight={1}>
+          <text fg={theme.fg.muted}>Name</text>
         </box>
-        <box width="26%">
+        <box width="26%" marginRight={1}>
           <text fg={theme.fg.muted}>Type</text>
         </box>
         <text fg={theme.fg.muted}>Value</text>
@@ -305,13 +321,19 @@ function Watches(props: { state: Snapshot; rowsRef: (r: BoxRenderable) => void }
             const selected = () => focused() && props.state.watch.first + index() === props.state.watch.cursor
             const marker = () => (row.expandable ? (row.expanded ? "-" : "+") : " ")
             return (
-              <box height={1} flexDirection="row" flexShrink={0} backgroundColor={selected() ? theme.pickSelected : undefined}>
-                <box width="34%" overflow="hidden">
+              <box
+                height={1}
+                flexDirection="row"
+                flexShrink={0}
+                paddingLeft={2}
+                backgroundColor={selected() ? theme.bg.element : undefined}
+              >
+                <box width="34%" overflow="hidden" marginRight={1}>
                   <text fg={theme.fg.primary}>
-                    {` ${"  ".repeat(row.depth)}${marker()} ${row.name}`}
+                    {`${"  ".repeat(row.depth)}${marker()} ${row.name}`}
                   </text>
                 </box>
-                <box width="26%" overflow="hidden">
+                <box width="26%" overflow="hidden" marginRight={1}>
                   <text fg={theme.fg.muted}>{row.type}</text>
                 </box>
                 <box flexGrow={1} overflow="hidden">
@@ -326,10 +348,11 @@ function Watches(props: { state: Snapshot; rowsRef: (r: BoxRenderable) => void }
         height={1}
         flexDirection="row"
         flexShrink={0}
-        backgroundColor={addSelected() ? theme.pickSelected : undefined}
+        paddingLeft={2}
+        backgroundColor={addSelected() ? theme.bg.element : undefined}
       >
-        <Show when={watchEditing()} fallback={<text fg={theme.fg.muted}>{" Add item to watch"}</text>}>
-          <text fg={theme.fg.muted}>{" watch: "}</text>
+        <Show when={watchEditing()} fallback={<text fg={theme.fg.muted}>Add item to watch</text>}>
+          <text fg={theme.fg.muted}>{"watch: "}</text>
           <EditInline text={props.state.edit.text} />
         </Show>
       </box>
@@ -350,12 +373,25 @@ function Stack(props: { state: Snapshot }) {
             const selected = () => focused() && props.state.frameCursor === index()
             const active = () => props.state.frameActive === index()
             return (
-              <box height={1} flexDirection="row" flexShrink={0} backgroundColor={selected() ? theme.pickSelected : undefined}>
-                <text fg={theme.current.arrow}>{active() ? " ▶ " : "   "}</text>
+              <box
+                height={1}
+                flexDirection="row"
+                flexShrink={0}
+                paddingLeft={2}
+                backgroundColor={selected() ? theme.bg.element : undefined}
+              >
+                <text fg={theme.current.arrow}>{active() ? "▶ " : "  "}</text>
                 <box flexGrow={1} flexDirection="row" overflow="hidden">
-                  <text fg={active() ? theme.fg.strong : theme.fg.primary}>{frame.function}</text>
+                  <box flexShrink={1} overflow="hidden">
+                    <text
+                      fg={active() ? theme.fg.strong : theme.fg.primary}
+                      attributes={active() ? TextAttributes.BOLD : TextAttributes.NONE}
+                    >
+                      {frame.function}
+                    </text>
+                  </box>
                   <Show when={frame.file}>
-                    <text fg={theme.fg.muted}>{`  ${leaf(frame.file)}:${frame.line}`}</text>
+                    <text flexShrink={0} fg={theme.fg.muted}>{`  ${leaf(frame.file)}:${frame.line}`}</text>
                   </Show>
                 </box>
               </box>
@@ -378,19 +414,24 @@ function Breakpoints(props: { state: Snapshot }) {
           {(bp, index) => {
             const selected = () => focused() && props.state.bpCursor === index()
             return (
-              <box height={1} flexDirection="row" flexShrink={0} backgroundColor={selected() ? theme.pickSelected : undefined}>
-                <text fg={bp.active ? theme.accent : theme.fg.muted}>{bp.active ? " [✓] " : " [ ] "}</text>
+              <box
+                height={1}
+                flexDirection="row"
+                flexShrink={0}
+                paddingLeft={2}
+                backgroundColor={selected() ? theme.bg.element : undefined}
+              >
                 <text fg={bp.active ? theme.danger : theme.fg.muted}>{"● "}</text>
                 <box flexGrow={1} flexDirection="row" overflow="hidden">
-                  <text fg={theme.fg.primary}>
-                    {`${props.state.files[bp.file]?.name ?? "?"}, line ${bp.line}`}
+                  <text fg={bp.active ? theme.fg.primary : theme.fg.muted}>
+                    {`${props.state.files[bp.file]?.name ?? "?"}:${bp.line}`}
                   </text>
                   <Show when={bp.condition}>
                     <text fg={theme.fg.muted}>{`  ${bp.condition}`}</text>
                   </Show>
                 </box>
                 <Show when={bp.hits > 0}>
-                  <text fg={theme.fg.primary}>{`${bp.hits} `}</text>
+                  <text fg={theme.fg.muted}>{`${bp.hits} `}</text>
                 </Show>
               </box>
             )
@@ -402,17 +443,31 @@ function Breakpoints(props: { state: Snapshot }) {
 }
 
 function StatusBar(props: { state: Snapshot; display: (path: string) => string }) {
+  const path = () => (props.state.binary ? props.display(props.state.binary) : "")
+  const split = () => {
+    const parts = path().split("/")
+    return { parent: parts.slice(0, -1).join("/"), leaf: parts.at(-1) ?? "" }
+  }
+  const stopped = () => props.state.currentLine > 0
+
   return (
-    <box height={1} flexDirection="row" backgroundColor={theme.bg.header} flexShrink={0}>
-      <text fg={theme.accent} bg={theme.bg.header}>
-        {" dbg "}
+    <box height={1} flexDirection="row" backgroundColor={theme.bg.panel} flexShrink={0} paddingLeft={1} paddingRight={1}>
+      <text fg={theme.accent} attributes={TextAttributes.BOLD}>
+        dbg
       </text>
-      <text fg={theme.fg.primary} bg={theme.bg.header}>
-        {props.state.binary ? ` ${props.display(props.state.binary)} ` : " no binary "}
-      </text>
+      <Show when={path()} fallback={<text fg={theme.fg.muted}>{"  no binary"}</text>}>
+        <text>
+          {"  "}
+          <span style={{ fg: theme.fg.muted }}>{split().parent ? `${split().parent}/` : ""}</span>
+          <span style={{ fg: theme.fg.primary }}>{split().leaf}</span>
+        </text>
+      </Show>
       <box flexGrow={1} />
-      <text fg={theme.fg.muted} bg={theme.bg.header}>
-        {`Ln ${props.state.cursorLine + 1}, Col ${props.state.cursorCol + 1} `}
+      <Show when={stopped()}>
+        <text fg={theme.current.arrow}>{"● paused  "}</text>
+      </Show>
+      <text fg={theme.fg.muted}>
+        {`Ln ${props.state.cursorLine + 1}, Col ${props.state.cursorCol + 1}`}
       </text>
     </box>
   )
@@ -420,54 +475,63 @@ function StatusBar(props: { state: Snapshot; display: (path: string) => string }
 
 function PickModal(props: { state: Snapshot }) {
   const dimensions = useTerminalDimensions()
-  const width = () => Math.floor(dimensions().width * 0.55)
+  const width = () => Math.min(96, Math.floor(dimensions().width * 0.6))
   const height = () => Math.floor(dimensions().height * 0.65)
-  const left = () => Math.floor((dimensions().width - width()) / 2)
-  const top = () => Math.floor((dimensions().height - height()) / 2)
 
   return (
     <box
       position="absolute"
-      left={left()}
-      top={top()}
-      width={width()}
-      height={height()}
+      left={0}
+      top={0}
+      width={dimensions().width}
+      height={dimensions().height}
       zIndex={10}
-      flexDirection="column"
-      backgroundColor={theme.bg.panel}
-      border
-      borderColor={theme.accent}
+      alignItems="center"
+      paddingTop={Math.floor((dimensions().height - height()) / 3)}
+      backgroundColor={theme.backdrop}
     >
-      <box flexGrow={1} backgroundColor={theme.bg.app} overflow="hidden">
-        <Show when={props.state.pick.preview}>
-          <code
-            content={props.state.pick.preview}
-            filetype="c"
-            syntaxStyle={syntaxStyle}
-            fg={theme.fg.code}
-            wrapMode="none"
-            selectable={false}
-          />
-        </Show>
-      </box>
-      <box flexDirection="column" flexShrink={0}>
-        <For each={props.state.pick.rows}>
-          {(row) => (
-            <box
-              height={1}
-              flexDirection="row"
-              backgroundColor={row.index === props.state.pick.cursor ? theme.pickSelected : undefined}
-            >
-              <text fg={row.index === props.state.pick.cursor ? theme.accent : theme.bg.panel}>{"> "}</text>
-              <text fg={row.index === props.state.pick.cursor ? theme.fg.strong : theme.fg.primary}>{row.label}</text>
-            </box>
-          )}
-        </For>
-      </box>
-      <box height={1} flexDirection="row" backgroundColor={theme.bg.header} flexShrink={0}>
-        <text fg={theme.accent}>{"> "}</text>
-        <text fg={theme.fg.strong}>{props.state.pick.query}</text>
-        <text fg={theme.fg.strong}>█</text>
+      <box width={width()} height={height()} flexDirection="column" backgroundColor={theme.bg.panel}>
+        <box flexGrow={1} backgroundColor={theme.bg.app} overflow="hidden" paddingLeft={1} paddingTop={1}>
+          <Show when={props.state.pick.preview}>
+            <code
+              content={props.state.pick.preview}
+              filetype="c"
+              syntaxStyle={syntaxStyle}
+              fg={theme.fg.code}
+              wrapMode="none"
+              selectable={false}
+            />
+          </Show>
+        </box>
+        <box flexDirection="column" flexShrink={0}>
+          <For each={props.state.pick.rows}>
+            {(row) => {
+              const selected = () => row.index === props.state.pick.cursor
+              return (
+                <box
+                  height={1}
+                  flexDirection="row"
+                  paddingLeft={2}
+                  backgroundColor={selected() ? theme.selected.bg : undefined}
+                >
+                  <text
+                    fg={selected() ? theme.selected.fg : theme.fg.primary}
+                    attributes={selected() ? TextAttributes.BOLD : TextAttributes.NONE}
+                  >
+                    {row.label}
+                  </text>
+                </box>
+              )
+            }}
+          </For>
+        </box>
+        <box height={1} flexDirection="row" backgroundColor={theme.bg.element} flexShrink={0} paddingLeft={1}>
+          <text fg={theme.accent} attributes={TextAttributes.BOLD}>
+            {"> "}
+          </text>
+          <text fg={theme.fg.strong}>{props.state.pick.query}</text>
+          <text fg={theme.fg.strong}>█</text>
+        </box>
       </box>
     </box>
   )
