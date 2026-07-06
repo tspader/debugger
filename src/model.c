@@ -93,6 +93,7 @@ static const c8* dbg_source_main =
 "SP_MAIN(run)\n";
 
 static void dbg_refresh_watches(dbg_t* dbg);
+static void dbg_watch_reset(dbg_t* dbg);
 
 static void dbg_add_file(dbg_t* dbg, sp_str_t name, const c8* source) {
   sp_str_t text = sp_cstr_as_str(source);
@@ -103,15 +104,6 @@ static void dbg_add_file(dbg_t* dbg, sp_str_t name, const c8* source) {
     .hl = hl_highlight(&dbg->hl, dbg->mem, text),
   };
   sp_da_push(dbg->files, file);
-}
-
-static void dbg_add_watch(dbg_t* dbg, sp_str_t name, sp_str_t type, sp_str_t value) {
-  dbg_watch_t watch = {
-    .name = name,
-    .type = type,
-    .value = value,
-  };
-  sp_da_push(dbg->watches, watch);
 }
 
 void dbg_init(dbg_t* dbg, sp_mem_t mem, sp_intern_t* intern) {
@@ -125,9 +117,13 @@ void dbg_init(dbg_t* dbg, sp_mem_t mem, sp_intern_t* intern) {
   dbg->paths = sp_da_new(mem, sp_str_t);
   dbg->edit.text = sp_da_new(mem, c8);
   dbg->exprs = sp_da_new(mem, sp_str_t);
+  dbg->tops = sp_da_new(mem, dbg_top_t);
   dbg->projects = sp_da_new(mem, sp_str_t);
   sp_str_ht_init(mem, dbg->watch_modes);
   sp_str_ht_init(mem, dbg->watch_vizs);
+  sp_str_ht_init(mem, dbg->watch_expands);
+  dbg->watch_count = 64;
+  dbg->watch_dirty = true;
   sp_str_ht_init(mem, dbg->previews);
   dbg->binary = sp_str_lit("/home/spader/source/proto/build/bin/server");
   dbg->root = sp_fs_get_cwd(mem);
@@ -387,21 +383,34 @@ void dbg_apply(dbg_t* dbg, act_t action) {
     } break;
     case ACT_WATCH_TOGGLE: {
       if (action.watch.index >= sp_da_size(dbg->watches)) break;
-      sp_str_t name = dbg->watches[action.watch.index].name;
-      dbg_watch_mode_t* mode = sp_str_ht_get(dbg->watch_modes, name);
+      sp_str_t path = dbg->watches[action.watch.index].path;
+      dbg_watch_mode_t* mode = sp_str_ht_get(dbg->watch_modes, path);
       if (mode) {
         *mode = (*mode == DBG_WATCH_RAW) ? DBG_WATCH_AUTO : DBG_WATCH_RAW;
       }
       else {
-        sp_str_ht_insert(dbg->watch_modes, name, DBG_WATCH_RAW);
+        sp_str_ht_insert(dbg->watch_modes, path, DBG_WATCH_RAW);
       }
-      if (dbg->bk && bk_state(dbg->bk) == BK_STATE_STOPPED) {
-        dbg_refresh_watches(dbg);
+      dbg->watch_dirty = true;
+      dbg_watch_window(dbg, dbg->watch_first, dbg->watch_count);
+    } break;
+    case ACT_WATCH_EXPAND: {
+      if (action.watch.index >= sp_da_size(dbg->watches)) break;
+      dbg_watch_t* row = &dbg->watches[action.watch.index];
+      if (!row->expandable) break;
+      bool* state = sp_str_ht_get(dbg->watch_expands, row->path);
+      if (state) {
+        *state = !*state;
       }
+      else {
+        sp_str_ht_insert(dbg->watch_expands, row->path, true);
+      }
+      dbg->watch_dirty = true;
+      dbg_watch_window(dbg, dbg->watch_first, dbg->watch_count);
     } break;
     case ACT_WATCH_VIZ: {
       if (action.watch.index >= sp_da_size(dbg->watches)) break;
-      dbg->viz_target = dbg->watches[action.watch.index].name;
+      dbg->viz_target = dbg->watches[action.watch.index].path;
       pick_open(&dbg->pick);
       dbg_pick_vizs(dbg);
     } break;
@@ -516,8 +525,8 @@ void dbg_close_file(dbg_t* dbg, u32 file) {
   while (it--) {
     dbg_breakpoint_t* bp = &dbg->breakpoints[it];
     if (bp->file == file) {
-      if (dbg->bk && bp->bk_id) {
-        bk_bp_remove(dbg->bk, bp->bk_id);
+      if (dbg->bk && bp->id) {
+        bk_bp_remove(dbg->bk, bp->id);
       }
       u64 remaining = sp_da_size(dbg->breakpoints) - it - 1;
       sp_mem_move(bp, bp + 1, remaining * sizeof(dbg_breakpoint_t));
@@ -561,7 +570,7 @@ void dbg_set_binary(dbg_t* dbg, sp_str_t path) {
     bk_kill(dbg->bk);
   }
   sp_da_clear(dbg->breakpoints);
-  sp_da_clear(dbg->watches);
+  dbg_watch_reset(dbg);
   sp_da_clear(dbg->exprs);
   dbg->args = sp_zero_s(sp_str_t);
   dbg->current_line = 0;
@@ -594,8 +603,8 @@ void dbg_toggle_breakpoint(dbg_t* dbg, u32 file, u32 line) {
   sp_da_for(dbg->breakpoints, it) {
     dbg_breakpoint_t* bp = &dbg->breakpoints[it];
     if (bp->file == file && bp->line == line) {
-      if (dbg->bk && bp->bk_id) {
-        bk_bp_remove(dbg->bk, bp->bk_id);
+      if (dbg->bk && bp->id) {
+        bk_bp_remove(dbg->bk, bp->id);
       }
       u64 remaining = sp_da_size(dbg->breakpoints) - it - 1;
       sp_mem_move(bp, bp + 1, remaining * sizeof(dbg_breakpoint_t));
@@ -608,7 +617,7 @@ void dbg_toggle_breakpoint(dbg_t* dbg, u32 file, u32 line) {
     .file = file,
     .line = line,
   };
-  bp.bk_id = dbg_bk_bp_add(dbg, &bp);
+  bp.id = dbg_bk_bp_add(dbg, &bp);
   sp_da_push(dbg->breakpoints, bp);
 }
 
@@ -616,8 +625,8 @@ void dbg_breakpoint_set_active(dbg_t* dbg, u32 index, bool active) {
   if (index >= sp_da_size(dbg->breakpoints)) return;
   dbg_breakpoint_t* bp = &dbg->breakpoints[index];
   bp->active = active;
-  if (dbg->bk && bp->bk_id) {
-    bk_bp_enable(dbg->bk, bp->bk_id, active);
+  if (dbg->bk && bp->id) {
+    bk_bp_enable(dbg->bk, bp->id, active);
   }
 }
 
@@ -646,14 +655,14 @@ void dbg_run(dbg_t* dbg) {
     }
     dbg->loaded_binary = dbg->binary;
     sp_da_for(dbg->breakpoints, it) {
-      dbg->breakpoints[it].bk_id = 0;
+      dbg->breakpoints[it].id = 0;
     }
   }
 
   sp_da_for(dbg->breakpoints, it) {
     dbg_breakpoint_t* bp = &dbg->breakpoints[it];
-    if (!bp->bk_id) {
-      bp->bk_id = dbg_bk_bp_add(dbg, bp);
+    if (!bp->id) {
+      bp->id = dbg_bk_bp_add(dbg, bp);
     }
   }
 
@@ -677,7 +686,7 @@ void dbg_run(dbg_t* dbg) {
     return;
   }
   dbg->current_line = 0;
-  sp_da_clear(dbg->watches);
+  dbg_watch_reset(dbg);
 }
 
 void dbg_viz_load(dbg_t* dbg, sp_str_t dir) {
@@ -695,29 +704,282 @@ void dbg_viz_load(dbg_t* dbg, sp_str_t dir) {
   sp_mem_end_scratch(marker);
 }
 
-static bool dbg_watch_raw(dbg_t* dbg, sp_str_t name) {
-  dbg_watch_mode_t* mode = sp_str_ht_get(dbg->watch_modes, name);
+static bool dbg_watch_raw(dbg_t* dbg, sp_str_t path) {
+  dbg_watch_mode_t* mode = sp_str_ht_get(dbg->watch_modes, path);
   return mode && *mode == DBG_WATCH_RAW;
 }
 
-static sp_str_t dbg_watch_value(dbg_t* dbg, sp_str_t name, bk_val_t val, const c8* fallback) {
-  if (!dbg_watch_raw(dbg, name)) {
+static sp_str_t dbg_watch_value(dbg_t* dbg, sp_str_t path, bk_val_t val, sp_str_t fallback) {
+  if (!dbg_watch_raw(dbg, path)) {
     sp_str_t summary = sp_zero;
-    if (viz_summarize(dbg->viz, dbg->bk, val, dbg_watch_viz(dbg, name), dbg->mem, &summary)) {
+    if (viz_summarize(dbg->viz, dbg->bk, val, dbg_watch_viz(dbg, path), dbg->mem, &summary)) {
       return summary;
     }
   }
-  return sp_str_copy(dbg->mem, sp_cstr_as_str(fallback));
+  return fallback;
+}
+
+// The watch panel is a virtualized tree. Top-level watches (dbg->tops) are
+// its roots; only expanded nodes are materialized (dbg_node_t), and collapsed
+// descendants exist as row counts. The visible window of rows (dbg->watches)
+// is rebuilt from the tree on demand, so a million-element container costs
+// one count and a screenful of rows.
+
+#define DBG_PATH_SEP ((c8)0x1f)
+#define DBG_WATCH_WINDOW_DEFAULT 64
+
+struct dbg_node_t {
+  sp_str_t path;
+  sp_str_t name;
+  bk_val_t val;
+  bool viz;    // children served by a viz module; else debugger children
+  u64 index;   // child index within the parent
+  u64 count;   // direct child rows
+  u64 total;   // count plus rows contributed by expanded descendants
+  sp_da(dbg_node_t*) kids;  // materialized expanded children, by index
+};
+
+// How many rows a value expands into: a viz module wins, then the debugger's
+// own children.
+static u64 dbg_val_rows(dbg_t* dbg, sp_str_t path, bk_val_t val, bool* viz) {
+  bool from_viz = false;
+  u64 count = 0;
+  if (val && viz_expand(dbg->viz, dbg->bk, val, dbg_watch_viz(dbg, path), &count)) {
+    from_viz = true;
+  }
+  else if (val) {
+    count = bk_val_num_children(dbg->bk, val);
+  }
+  if (viz) *viz = from_viz;
+  return count;
+}
+
+static sp_str_t dbg_child_path(dbg_t* dbg, sp_str_t parent, u64 index) {
+  c8 sep = DBG_PATH_SEP;
+  return sp_fmt(dbg->mem, "{}{}{}", sp_fmt_str(parent), sp_fmt_str(sp_str(&sep, 1)), sp_fmt_uint(index)).value;
+}
+
+// If path names a direct child of parent, yields its child index. Top-level
+// paths are watch names; deeper levels append separator-delimited indices.
+static bool dbg_path_child(dbg_t* dbg, sp_str_t parent, sp_str_t path, u64* out) {
+  if (sp_str_empty(parent)) {
+    sp_for(it, path.len) {
+      if (path.data[it] == DBG_PATH_SEP) return false;
+    }
+    sp_da_for(dbg->tops, it) {
+      if (sp_str_equal(dbg->tops[it].name, path)) {
+        *out = it;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (path.len < parent.len + 2) return false;
+  if (!sp_str_starts_with(path, parent)) return false;
+  if (path.data[parent.len] != DBG_PATH_SEP) return false;
+
+  u64 index = 0;
+  for (u32 it = parent.len + 1; it < path.len; it++) {
+    c8 c = path.data[it];
+    if (c < '0' || c > '9') return false;
+    index = index * 10 + (u64)(c - '0');
+  }
+  *out = index;
+  return true;
+}
+
+// One child of an expanded node: its value handle and display label.
+static bk_val_t dbg_node_child(dbg_t* dbg, dbg_node_t* node, u64 index, sp_str_t* name) {
+  if (sp_str_empty(node->path)) {
+    if (index >= sp_da_size(dbg->tops)) return 0;
+    *name = dbg->tops[index].name;
+    return dbg->tops[index].val;
+  }
+  if (node->viz) {
+    viz_row_t row = sp_zero;
+    if (viz_expand_rows(dbg->viz, dbg->bk, node->val, dbg_watch_viz(dbg, node->path), index, 1, &row, dbg->mem) != 1) return 0;
+    *name = sp_str_empty(row.name) ? sp_fmt(dbg->mem, "[{}]", sp_fmt_uint(index)).value : row.name;
+    return row.val;
+  }
+
+  bk_val_t val = bk_val_child(dbg->bk, node->val, (u32)index);
+  if (!val) return 0;
+  *name = sp_str_copy(dbg->mem, sp_cstr_as_str(bk_val_var(dbg->bk, val).name));
+  return val;
+}
+
+static dbg_node_t* dbg_node_build(dbg_t* dbg, sp_str_t path, sp_str_t name, bk_val_t val, u64 index) {
+  dbg_node_t* node = sp_alloc_type(dbg->mem, dbg_node_t);
+  node->path = path;
+  node->name = name;
+  node->val = val;
+  node->index = index;
+  node->kids = sp_da_new(dbg->mem, dbg_node_t*);
+
+  if (sp_str_empty(path)) {
+    node->count = sp_da_size(dbg->tops);
+  }
+  else {
+    node->count = dbg_val_rows(dbg, path, val, &node->viz);
+  }
+  node->total = node->count;
+
+  sp_str_ht_for_kv(dbg->watch_expands, it) {
+    if (!*it.val) continue;
+    u64 child = 0;
+    if (!dbg_path_child(dbg, path, *it.key, &child)) continue;
+    if (child >= node->count) continue;
+
+    sp_str_t child_name = sp_zero;
+    bk_val_t child_val = dbg_node_child(dbg, node, child, &child_name);
+    if (!child_val) continue;
+
+    dbg_node_t* kid = dbg_node_build(dbg, *it.key, child_name, child_val, child);
+    node->total += kid->total;
+    sp_da_push(node->kids, kid);
+    for (u32 at = (u32)sp_da_size(node->kids) - 1; at && node->kids[at - 1]->index > kid->index; at--) {
+      node->kids[at] = node->kids[at - 1];
+      node->kids[at - 1] = kid;
+    }
+  }
+  return node;
+}
+
+static void dbg_emit_row(dbg_t* dbg, sp_str_t path, sp_str_t name, sp_str_t type, sp_str_t fallback, bk_val_t val, u32 depth, bool expanded) {
+  dbg_watch_t watch = {
+    .path = path,
+    .name = name,
+    .type = type,
+    .value = dbg_watch_value(dbg, path, val, fallback),
+    .depth = depth,
+    .expandable = dbg_val_rows(dbg, path, val, SP_NULLPTR) > 0,
+    .expanded = expanded,
+  };
+  sp_da_push(dbg->watches, watch);
+}
+
+static void dbg_emit_top(dbg_t* dbg, u64 index, bool expanded) {
+  dbg_top_t* top = &dbg->tops[index];
+  dbg_emit_row(dbg, top->name, top->name, top->type, top->fallback, top->val, 0, expanded);
+}
+
+static void dbg_emit_val(dbg_t* dbg, sp_str_t path, sp_str_t name, bk_val_t val, u32 depth, bool expanded) {
+  bk_var_t var = bk_val_var(dbg->bk, val);
+  sp_str_t type = sp_str_copy(dbg->mem, sp_cstr_as_str(var.type));
+  sp_str_t fallback = sp_str_copy(dbg->mem, sp_cstr_as_str(var.value));
+  dbg_emit_row(dbg, path, name, type, fallback, val, depth, expanded);
+}
+
+// Emit collapsed children [first, first + count) of node.
+static void dbg_emit_span(dbg_t* dbg, dbg_node_t* node, u64 first, u64 count, u32 depth) {
+  if (sp_str_empty(node->path)) {
+    sp_for(it, count) {
+      dbg_emit_top(dbg, first + it, false);
+    }
+    return;
+  }
+
+  if (node->viz) {
+    viz_row_t* rows = sp_alloc_n(dbg->mem, viz_row_t, (u32)count);
+    u32 got = viz_expand_rows(dbg->viz, dbg->bk, node->val, dbg_watch_viz(dbg, node->path), first, (u32)count, rows, dbg->mem);
+    sp_for(it, got) {
+      u64 index = first + it;
+      sp_str_t name = sp_str_empty(rows[it].name) ? sp_fmt(dbg->mem, "[{}]", sp_fmt_uint(index)).value : rows[it].name;
+      dbg_emit_val(dbg, dbg_child_path(dbg, node->path, index), name, rows[it].val, depth, false);
+    }
+    return;
+  }
+
+  sp_for(it, count) {
+    u64 index = first + it;
+    sp_str_t name = sp_zero;
+    bk_val_t val = dbg_node_child(dbg, node, index, &name);
+    if (!val) continue;
+    dbg_emit_val(dbg, dbg_child_path(dbg, node->path, index), name, val, depth, false);
+  }
+}
+
+// Emit the rows of node's children intersecting [first, opl); the children
+// occupy visual rows [base, base + node->total).
+static void dbg_emit_window(dbg_t* dbg, dbg_node_t* node, u64 base, u64 first, u64 opl, u32 depth) {
+  u64 cursor = base;
+  u64 next = 0;
+  sp_for(k, sp_da_size(node->kids) + 1) {
+    dbg_node_t* kid = k < sp_da_size(node->kids) ? node->kids[k] : SP_NULLPTR;
+    u64 bound = kid ? kid->index : node->count;
+
+    u64 run = bound - next;
+    if (run) {
+      u64 lo = sp_max(cursor, first);
+      u64 hi = sp_min(cursor + run, opl);
+      if (hi > lo) {
+        dbg_emit_span(dbg, node, next + (lo - cursor), hi - lo, depth);
+      }
+      cursor += run;
+    }
+    if (!kid) break;
+
+    if (cursor >= first && cursor < opl) {
+      if (sp_str_empty(node->path)) {
+        dbg_emit_top(dbg, kid->index, true);
+      }
+      else {
+        dbg_emit_val(dbg, kid->path, kid->name, kid->val, depth, true);
+      }
+    }
+    cursor++;
+
+    if (kid->total && cursor < opl && cursor + kid->total > first) {
+      dbg_emit_window(dbg, kid, cursor, first, opl, depth + 1);
+    }
+    cursor += kid->total;
+    next = bound + 1;
+  }
+}
+
+void dbg_watch_window(dbg_t* dbg, u64 first, u32 count) {
+  if (!dbg->bk || bk_state(dbg->bk) != BK_STATE_STOPPED) return;
+  if (!count) count = 1;
+  if (!dbg->watch_dirty && dbg->watch_root && first == dbg->watch_first && count == dbg->watch_count) return;
+
+  if (dbg->watch_dirty || !dbg->watch_root) {
+    dbg->watch_root = dbg_node_build(dbg, sp_str_lit(""), sp_str_lit(""), 0, 0);
+  }
+
+  u64 total = dbg->watch_root->total;
+  if (first >= total) {
+    first = total > count ? total - count : 0;
+  }
+
+  sp_da_clear(dbg->watches);
+  dbg_emit_window(dbg, dbg->watch_root, 0, first, first + count, 0);
+  dbg->watch_first = first;
+  dbg->watch_count = count;
+  dbg->watch_total = total;
+  dbg->watch_dirty = false;
+}
+
+static void dbg_watch_reset(dbg_t* dbg) {
+  sp_da_clear(dbg->watches);
+  sp_da_clear(dbg->tops);
+  dbg->watch_root = SP_NULLPTR;
+  dbg->watch_total = 0;
+  dbg->watch_dirty = true;
 }
 
 static void dbg_refresh_watches(dbg_t* dbg) {
-  sp_da_clear(dbg->watches);
+  sp_da_clear(dbg->tops);
 
   sp_for(it, bk_num_locals(dbg->bk)) {
     bk_var_t var = bk_local(dbg->bk, it);
-    sp_str_t name = sp_str_copy(dbg->mem, sp_cstr_as_str(var.name));
-    sp_str_t type = sp_str_copy(dbg->mem, sp_cstr_as_str(var.type));
-    dbg_add_watch(dbg, name, type, dbg_watch_value(dbg, name, bk_local_val(dbg->bk, it), var.value));
+    dbg_top_t top = {
+      .name = sp_str_copy(dbg->mem, sp_cstr_as_str(var.name)),
+      .type = sp_str_copy(dbg->mem, sp_cstr_as_str(var.type)),
+      .fallback = sp_str_copy(dbg->mem, sp_cstr_as_str(var.value)),
+      .val = bk_local_val(dbg->bk, it),
+    };
+    sp_da_push(dbg->tops, top);
   }
 
   sp_da_for(dbg->exprs, it) {
@@ -725,30 +987,49 @@ static void dbg_refresh_watches(dbg_t* dbg) {
     bk_val_t val = bk_eval(dbg->bk, sp_str_to_cstr(sp_mem_get_scratch(), dbg->exprs[it]));
     sp_mem_end_scratch(marker);
 
-    if (!val) {
-      dbg_add_watch(dbg, dbg->exprs[it], sp_str_lit(""), sp_str_lit("<error>"));
-      continue;
+    dbg_top_t top = {
+      .name = dbg->exprs[it],
+      .type = sp_str_lit(""),
+      .fallback = sp_str_lit("<error>"),
+      .val = val,
+    };
+    if (val) {
+      bk_var_t var = bk_val_var(dbg->bk, val);
+      top.type = sp_str_copy(dbg->mem, sp_cstr_as_str(var.type));
+      top.fallback = sp_str_copy(dbg->mem, sp_cstr_as_str(var.value));
     }
-    bk_var_t var = bk_val_var(dbg->bk, val);
-    sp_str_t type = sp_str_copy(dbg->mem, sp_cstr_as_str(var.type));
-    dbg_add_watch(dbg, dbg->exprs[it], type, dbg_watch_value(dbg, dbg->exprs[it], val, var.value));
+    sp_da_push(dbg->tops, top);
   }
+
+  dbg->watch_dirty = true;
+  dbg_watch_window(dbg, dbg->watch_first, dbg->watch_count ? dbg->watch_count : DBG_WATCH_WINDOW_DEFAULT);
 }
 
 void dbg_watch_set_viz(dbg_t* dbg, sp_str_t name, sp_str_t viz) {
-  (void)dbg;
-  (void)name;
-  (void)viz;
+  sp_str_t* current = sp_str_ht_get(dbg->watch_vizs, name);
+  if (current) {
+    *current = sp_str_copy(dbg->mem, viz);
+  }
+  else {
+    sp_str_ht_insert(dbg->watch_vizs, sp_str_copy(dbg->mem, name), sp_str_copy(dbg->mem, viz));
+  }
+  dbg->watch_dirty = true;
+  dbg_watch_window(dbg, dbg->watch_first, dbg->watch_count);
 }
 
 sp_str_t dbg_watch_viz(dbg_t* dbg, sp_str_t name) {
-  (void)dbg;
-  (void)name;
-  return sp_zero_s(sp_str_t);
+  sp_str_t* viz = sp_str_ht_get(dbg->watch_vizs, name);
+  return viz ? *viz : sp_zero_s(sp_str_t);
 }
 
 void dbg_pick_vizs(dbg_t* dbg) {
-  (void)dbg;
+  if (!dbg->viz) return;
+  sp_for(it, viz_num_modules(dbg->viz)) {
+    pick_add(&dbg->pick, (pick_entry_t) {
+      .label = viz_module_name(dbg->viz, it),
+      .data = dbg_pick_data(DBG_PICK_VIZ, it),
+    });
+  }
 }
 
 void dbg_watch_expr_add(dbg_t* dbg, sp_str_t expr) {
@@ -785,8 +1066,8 @@ static void dbg_on_stop(dbg_t* dbg) {
 
   sp_da_for(dbg->breakpoints, it) {
     dbg_breakpoint_t* bp = &dbg->breakpoints[it];
-    if (bp->bk_id) {
-      bp->hit_count = bk_bp_hits(dbg->bk, bp->bk_id);
+    if (bp->id) {
+      bp->hit_count = bk_bp_hits(dbg->bk, bp->id);
     }
   }
 
@@ -803,6 +1084,6 @@ void dbg_poll(dbg_t* dbg) {
   }
   else if (bk_state(dbg->bk) == BK_STATE_EXITED && before != BK_STATE_EXITED) {
     dbg->current_line = 0;
-    sp_da_clear(dbg->watches);
+    dbg_watch_reset(dbg);
   }
 }

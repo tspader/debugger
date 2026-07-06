@@ -715,7 +715,7 @@ UTEST_F(dbg, run_with_missing_binary_is_harmless) {
   bk_free(dbg.bk);
 }
 
-#define DBG_FIXTURE_BP_LINE 19
+#define DBG_FIXTURE_BP_LINE 30
 
 static dbg_watch_t* find_watch(dbg_t* dbg, const c8* name) {
   sp_da_for(dbg->watches, it) {
@@ -1125,6 +1125,98 @@ UTEST_F(dbg, lldb_viz_derefs_pointers) {
 
   dbg_apply(&dbg, (act_t) { .kind = ACT_WATCH_TOGGLE, .watch = { .index = index } });
   EXPECT_STREQ("\"hello\"", sp_str_to_cstr(tc.mem, dbg.watches[index].value));
+
+  bk_free(dbg.bk);
+}
+
+static void run_to_fixture_bp(s32* utest_result, dbg_t* dbg) {
+  dbg_init(dbg, tc.mem, tc.intern);
+  dbg->binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
+
+  dbg_viz_load(dbg, sp_str_lit(DBG_TEST_VIZ_DIR));
+  ASSERT_NE(dbg->viz, SP_NULLPTR);
+
+  dbg_open_path(dbg, sp_str_lit(DBG_TEST_FIXTURE_SRC));
+  dbg_toggle_breakpoint(dbg, dbg->active_file, DBG_FIXTURE_BP_LINE);
+
+  dbg_apply(dbg, (act_t) { .kind = ACT_RUN });
+  ASSERT_TRUE(poll_until(dbg, BK_STATE_STOPPED));
+}
+
+UTEST_F(dbg, viz_sp_da_lens_summarizes_and_expands) {
+  dbg_t dbg = sp_zero;
+  run_to_fixture_bp(utest_result, &dbg);
+
+  // sp_da(T) erases to T*, so only the lens can bind the module
+  dbg_watch_set_viz(&dbg, sp_str_lit("nums"), sp_str_lit("sp_da"));
+
+  u32 index = find_watch_index(&dbg, "nums");
+  ASSERT_LT(index, (u32)sp_da_size(dbg.watches));
+  EXPECT_STREQ("[5] {10, 20, 30, 40, ...}", sp_str_to_cstr(tc.mem, dbg.watches[index].value));
+  EXPECT_TRUE(dbg.watches[index].expandable);
+  EXPECT_FALSE(dbg.watches[index].expanded);
+
+  u64 rows = sp_da_size(dbg.watches);
+  dbg_apply(&dbg, (act_t) { .kind = ACT_WATCH_EXPAND, .watch = { .index = index } });
+
+  index = find_watch_index(&dbg, "nums");
+  ASSERT_LT(index + 5, (u32)sp_da_size(dbg.watches));
+  EXPECT_TRUE(dbg.watches[index].expanded);
+  EXPECT_EQ(sp_da_size(dbg.watches), rows + 5);
+  EXPECT_EQ(dbg.watch_total, rows + 5);
+
+  EXPECT_STREQ("[0]", sp_str_to_cstr(tc.mem, dbg.watches[index + 1].name));
+  EXPECT_STREQ("10", sp_str_to_cstr(tc.mem, dbg.watches[index + 1].value));
+  EXPECT_EQ(dbg.watches[index + 1].depth, 1u);
+  EXPECT_STREQ("[4]", sp_str_to_cstr(tc.mem, dbg.watches[index + 5].name));
+  EXPECT_STREQ("50", sp_str_to_cstr(tc.mem, dbg.watches[index + 5].value));
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_WATCH_EXPAND, .watch = { .index = index } });
+  EXPECT_EQ(sp_da_size(dbg.watches), rows);
+
+  bk_free(dbg.bk);
+}
+
+UTEST_F(dbg, watch_window_virtualizes_rows) {
+  dbg_t dbg = sp_zero;
+  run_to_fixture_bp(utest_result, &dbg);
+
+  dbg_watch_set_viz(&dbg, sp_str_lit("nums"), sp_str_lit("sp_da"));
+  u32 index = find_watch_index(&dbg, "nums");
+  ASSERT_LT(index, (u32)sp_da_size(dbg.watches));
+  dbg_apply(&dbg, (act_t) { .kind = ACT_WATCH_EXPAND, .watch = { .index = index } });
+  u64 total = dbg.watch_total;
+
+  // a two-row window over the middle of the expansion materializes only
+  // those two elements
+  dbg_watch_window(&dbg, index + 2, 2);
+  ASSERT_EQ(sp_da_size(dbg.watches), (u64)2);
+  EXPECT_STREQ("[1]", sp_str_to_cstr(tc.mem, dbg.watches[0].name));
+  EXPECT_STREQ("20", sp_str_to_cstr(tc.mem, dbg.watches[0].value));
+  EXPECT_STREQ("[2]", sp_str_to_cstr(tc.mem, dbg.watches[1].name));
+  EXPECT_STREQ("30", sp_str_to_cstr(tc.mem, dbg.watches[1].value));
+  EXPECT_EQ(dbg.watch_first, (u64)index + 2);
+  EXPECT_EQ(dbg.watch_total, total);
+
+  bk_free(dbg.bk);
+}
+
+UTEST_F(dbg, watch_expands_struct_members) {
+  dbg_t dbg = sp_zero;
+  run_to_fixture_bp(utest_result, &dbg);
+
+  u32 index = find_watch_index(&dbg, "str");
+  ASSERT_LT(index, (u32)sp_da_size(dbg.watches));
+  EXPECT_TRUE(dbg.watches[index].expandable);
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_WATCH_EXPAND, .watch = { .index = index } });
+
+  index = find_watch_index(&dbg, "str");
+  ASSERT_LT(index + 2, (u32)sp_da_size(dbg.watches));
+  EXPECT_STREQ("data", sp_str_to_cstr(tc.mem, dbg.watches[index + 1].name));
+  EXPECT_EQ(dbg.watches[index + 1].depth, 1u);
+  EXPECT_STREQ("len", sp_str_to_cstr(tc.mem, dbg.watches[index + 2].name));
+  EXPECT_STREQ("5", sp_str_to_cstr(tc.mem, dbg.watches[index + 2].value));
 
   bk_free(dbg.bk);
 }

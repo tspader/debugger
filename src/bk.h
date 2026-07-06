@@ -60,6 +60,8 @@ uint32_t    bk_num_locals(bk_t* bk);
 bk_var_t    bk_local(bk_t* bk, uint32_t index);
 bk_val_t    bk_local_val(bk_t* bk, uint32_t index);
 bk_val_t    bk_val_member(bk_t* bk, bk_val_t val, const char* name);
+uint32_t    bk_val_num_children(bk_t* bk, bk_val_t val);
+bk_val_t    bk_val_child(bk_t* bk, bk_val_t val, uint32_t index);
 bk_val_t    bk_val_deref(bk_t* bk, bk_val_t val);
 uint64_t    bk_val_uint(bk_t* bk, bk_val_t val);
 bk_var_t    bk_val_var(bk_t* bk, bk_val_t val);

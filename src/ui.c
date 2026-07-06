@@ -8,6 +8,7 @@ typedef enum {
   UI_HIT_ARGS,
   UI_HIT_WATCH_ADD,
   UI_HIT_WATCH_TOGGLE,
+  UI_HIT_WATCH_EXPAND,
 } ui_hit_kind_t;
 
 static const struct {
@@ -144,6 +145,9 @@ static void ui_handle_hit(Clay_ElementId id, Clay_PointerData pointer, void* use
     } break;
     case UI_HIT_WATCH_TOGGLE: {
       dbg_apply(ui_dbg, (act_t) { .kind = ACT_WATCH_TOGGLE, .watch = { .index = index } });
+    } break;
+    case UI_HIT_WATCH_EXPAND: {
+      dbg_apply(ui_dbg, (act_t) { .kind = ACT_WATCH_EXPAND, .watch = { .index = index } });
     } break;
   }
 
@@ -414,7 +418,70 @@ static void ui_editor(dbg_t* dbg) {
   }
 }
 
+static void ui_watch_cell(Clay_SizingAxis width, sp_str_t text, Clay_Color color, u16 font, ui_hit_kind_t kind, u32 index) {
+  CLAY_AUTO_ID({
+    .layout = {
+      .sizing = { width, CLAY_SIZING_GROW(0) },
+      .padding = { 10, 10, 0, 0 },
+      .childAlignment = { .y = CLAY_ALIGN_Y_CENTER },
+    },
+    .clip = { .horizontal = true },
+  }) {
+    Clay_OnHover(ui_handle_hit, ui_hit(kind, index));
+    if (!sp_str_empty(text)) {
+      CLAY_TEXT(ui_str(text), CLAY_TEXT_CONFIG({
+        .fontId = font,
+        .fontSize = 13,
+        .textColor = color,
+        .wrapMode = CLAY_TEXT_WRAP_NONE,
+      }));
+    }
+  }
+}
+
+static void ui_watch_name(dbg_t* dbg, dbg_watch_t* watch, u32 index) {
+  CLAY_AUTO_ID({
+    .layout = {
+      .sizing = { CLAY_SIZING_PERCENT(0.24f), CLAY_SIZING_GROW(0) },
+      .padding = { (u16)(10 + watch->depth * 12), 10, 0, 0 },
+      .childGap = 6,
+      .childAlignment = { .y = CLAY_ALIGN_Y_CENTER },
+    },
+    .clip = { .horizontal = true },
+  }) {
+    (void)dbg;
+    Clay_OnHover(ui_handle_hit, ui_hit(UI_HIT_WATCH_EXPAND, index));
+    if (watch->expandable) {
+      CLAY_TEXT(watch->expanded ? CLAY_STRING("-") : CLAY_STRING("+"), CLAY_TEXT_CONFIG({
+        .fontId = UI_FONT_UI,
+        .fontSize = 13,
+        .textColor = ui_theme.fg.muted,
+        .wrapMode = CLAY_TEXT_WRAP_NONE,
+      }));
+    }
+    CLAY_TEXT(ui_str(watch->name), CLAY_TEXT_CONFIG({
+      .fontId = UI_FONT_UI,
+      .fontSize = 13,
+      .textColor = ui_theme.fg.primary,
+      .wrapMode = CLAY_TEXT_WRAP_NONE,
+    }));
+  }
+}
+
 static void ui_watches(dbg_t* dbg) {
+  // Only the visible window of watch rows exists; spacers stand in for the
+  // rows scrolled out of view so the scrollbar geometry stays honest.
+  Clay_ScrollContainerData scroll = Clay_GetScrollContainerData(Clay_GetElementId(CLAY_STRING("WatchRows")));
+  u64 first = 0;
+  u32 count = 64;
+  if (scroll.found) {
+    f32 offset = scroll.scrollPosition ? -scroll.scrollPosition->y : 0.0f;
+    if (offset < 0.0f) offset = 0.0f;
+    first = (u64)(offset / UI_ROW_HEIGHT);
+    count = (u32)(scroll.scrollContainerDimensions.height / UI_ROW_HEIGHT) + 2;
+  }
+  dbg_watch_window(dbg, first, count);
+
   CLAY(CLAY_ID("Watches"), {
     .layout = {
       .layoutDirection = CLAY_TOP_TO_BOTTOM,
@@ -443,6 +510,12 @@ static void ui_watches(dbg_t* dbg) {
       },
       .clip = { .vertical = true, .childOffset = Clay_GetScrollOffset() },
     }) {
+      if (dbg->watch_first) {
+        CLAY(CLAY_ID("WatchPadTop"), {
+          .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED((f32)(dbg->watch_first * UI_ROW_HEIGHT)) } },
+        });
+      }
+
       sp_da_for(dbg->watches, it) {
         dbg_watch_t* watch = &dbg->watches[it];
         CLAY(CLAY_IDI("WatchRow", (u32)it), {
@@ -453,11 +526,17 @@ static void ui_watches(dbg_t* dbg) {
           .backgroundColor = Clay_Hovered() ? ui_theme.bg.hover : ui_theme.transparent,
           .border = { .color = ui_theme.border.subtle, .width = { .bottom = 1 } },
         }) {
-          Clay_OnHover(ui_handle_hit, ui_hit(UI_HIT_WATCH_TOGGLE, (u32)it));
-          ui_cell(CLAY_SIZING_PERCENT(0.24f), watch->name, ui_theme.fg.primary, UI_FONT_UI);
-          ui_cell(CLAY_SIZING_PERCENT(0.28f), watch->type, ui_theme.fg.muted, UI_FONT_CODE);
-          ui_cell(CLAY_SIZING_GROW(0), watch->value, ui_theme.fg.code, UI_FONT_CODE);
+          ui_watch_name(dbg, watch, (u32)it);
+          ui_watch_cell(CLAY_SIZING_PERCENT(0.28f), watch->type, ui_theme.fg.muted, UI_FONT_CODE, UI_HIT_WATCH_TOGGLE, (u32)it);
+          ui_watch_cell(CLAY_SIZING_GROW(0), watch->value, ui_theme.fg.code, UI_FONT_CODE, UI_HIT_WATCH_TOGGLE, (u32)it);
         }
+      }
+
+      u64 shown = dbg->watch_first + sp_da_size(dbg->watches);
+      if (dbg->watch_total > shown) {
+        CLAY(CLAY_ID("WatchPadBottom"), {
+          .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED((f32)((dbg->watch_total - shown) * UI_ROW_HEIGHT)) } },
+        });
       }
 
       CLAY(CLAY_ID("WatchAdd"), {

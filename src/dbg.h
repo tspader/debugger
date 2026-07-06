@@ -9,13 +9,24 @@
 #include "viz.h"
 
 typedef struct {
+  sp_str_t path;
   sp_str_t name;
   sp_str_t type;
   sp_str_t value;
+  u32 depth;
+  bool expandable;
+  bool expanded;
 } dbg_watch_t;
 
-// How a watch row renders its value. Keyed by watch name so it survives
-// the rebuild-on-stop of the watch list.
+typedef struct {
+  sp_str_t name;
+  sp_str_t type;
+  sp_str_t fallback;
+  bk_val_t val;
+} dbg_top_t;
+
+typedef struct dbg_node_t dbg_node_t;
+
 typedef enum {
   DBG_WATCH_AUTO,
   DBG_WATCH_RAW,
@@ -27,7 +38,7 @@ typedef struct {
   u32 line;
   sp_str_t condition;
   u32 hit_count;
-  u32 bk_id;
+  u32 id;
 } dbg_breakpoint_t;
 
 typedef struct {
@@ -95,8 +106,15 @@ typedef struct {
   dbg_edit_t edit;
   viz_t* viz;
   sp_da(sp_str_t) exprs;
+  sp_da(dbg_top_t) tops;
   sp_str_ht(dbg_watch_mode_t) watch_modes;
   sp_str_ht(sp_str_t) watch_vizs;
+  sp_str_ht(bool) watch_expands;
+  dbg_node_t* watch_root;
+  u64 watch_first;
+  u32 watch_count;
+  u64 watch_total;
+  bool watch_dirty;
   sp_str_t viz_target;
   dbg_proj_t proj;
   sp_da(sp_str_t) projects;
@@ -116,6 +134,7 @@ void              dbg_close_file(dbg_t* dbg, u32 file);
 void              dbg_set_binary(dbg_t* dbg, sp_str_t path);
 void              dbg_viz_load(dbg_t* dbg, sp_str_t dir);
 void              dbg_watch_expr_add(dbg_t* dbg, sp_str_t expr);
+void              dbg_watch_window(dbg_t* dbg, u64 first, u32 count);
 void              dbg_watch_set_viz(dbg_t* dbg, sp_str_t name, sp_str_t viz);
 sp_str_t          dbg_watch_viz(dbg_t* dbg, sp_str_t name);
 void              dbg_pick_vizs(dbg_t* dbg);
