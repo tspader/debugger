@@ -1,0 +1,161 @@
+import { dlopen, FFIType, type Pointer } from "bun:ffi"
+import { join } from "node:path"
+
+// Mirrors in_key_code_t in src/input.h.
+export const Key = {
+  Escape: 256,
+  Enter: 257,
+  Backspace: 258,
+  Up: 259,
+  Down: 260,
+} as const
+
+const TRIPLES: Record<string, string> = { x64: "x86_64-linux-gnu", arm64: "aarch64-linux-gnu" }
+
+function libPath(): string {
+  if (process.env.DBG_FFI_LIB) return process.env.DBG_FFI_LIB
+  const triple = TRIPLES[process.arch] ?? TRIPLES.x64
+  return join(import.meta.dir, "..", "..", ".build", "store", triple, "lib", "libdbgffi.so")
+}
+
+// FFIType.cstring decodes into a JS string eagerly at call return, so every
+// read below is copied before the next mutating call can invalidate the C
+// side's arena. Switching a return to FFIType.ptr for perf would break that.
+const lib = dlopen(libPath(), {
+  ffi_new: { args: [FFIType.cstring], returns: FFIType.ptr },
+  ffi_key: { args: [FFIType.ptr, FFIType.u32, FFIType.bool, FFIType.bool], returns: FFIType.void },
+  ffi_keys: { args: [FFIType.ptr, FFIType.cstring], returns: FFIType.bool },
+  ffi_poll: { args: [FFIType.ptr], returns: FFIType.void },
+  ffi_view_lines: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.void },
+  ffi_num_files: { args: [FFIType.ptr], returns: FFIType.u32 },
+  ffi_active_file: { args: [FFIType.ptr], returns: FFIType.u32 },
+  ffi_file_name: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.cstring },
+  ffi_file_path: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.cstring },
+  ffi_file_text: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.cstring },
+  ffi_cursor_line: { args: [FFIType.ptr], returns: FFIType.u32 },
+  ffi_cursor_col: { args: [FFIType.ptr], returns: FFIType.u32 },
+  ffi_scroll: { args: [FFIType.ptr], returns: FFIType.u32 },
+  ffi_num_breakpoints: { args: [FFIType.ptr], returns: FFIType.u32 },
+  ffi_breakpoint_file: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.u32 },
+  ffi_breakpoint_line: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.u32 },
+  ffi_breakpoint_active: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.bool },
+  ffi_pick_open: { args: [FFIType.ptr], returns: FFIType.bool },
+  ffi_pick_query: { args: [FFIType.ptr], returns: FFIType.cstring },
+  ffi_pick_preview: { args: [FFIType.ptr], returns: FFIType.cstring },
+  ffi_pick_num_matches: { args: [FFIType.ptr], returns: FFIType.u32 },
+  ffi_pick_match: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.cstring },
+  ffi_pick_cursor: { args: [FFIType.ptr], returns: FFIType.u32 },
+  ffi_edit_open: { args: [FFIType.ptr], returns: FFIType.bool },
+  ffi_edit_text: { args: [FFIType.ptr], returns: FFIType.cstring },
+  ffi_binary: { args: [FFIType.ptr], returns: FFIType.cstring },
+  ffi_current_file: { args: [FFIType.ptr], returns: FFIType.u32 },
+  ffi_current_line: { args: [FFIType.ptr], returns: FFIType.u32 },
+}).symbols
+
+const cstr = (s: string) => Buffer.from(s + "\0")
+
+export const PICK_ROWS = 12
+
+export interface Snapshot {
+  files: { name: string; path: string }[]
+  activeFile: number
+  cursorLine: number // 0-based
+  cursorCol: number
+  scroll: number
+  breakpoints: { file: number; line: number; active: boolean }[] // line 1-based
+  pick: {
+    open: boolean
+    query: string
+    cursor: number
+    total: number
+    start: number
+    rows: { index: number; label: string }[]
+    preview: string
+  }
+  edit: { open: boolean; text: string }
+  binary: string
+  currentFile: number
+  currentLine: number // 1-based, 0 = none
+}
+
+export class Dbg {
+  private handle: Pointer
+
+  constructor(root: string) {
+    const handle = lib.ffi_new(cstr(root))
+    if (!handle) throw new Error("ffi_new failed")
+    this.handle = handle
+  }
+
+  key(code: number, ctrl = false, alt = false) {
+    lib.ffi_key(this.handle, code, ctrl, alt)
+  }
+
+  keys(script: string): boolean {
+    return lib.ffi_keys(this.handle, cstr(script))
+  }
+
+  poll() {
+    lib.ffi_poll(this.handle)
+  }
+
+  viewLines(lines: number) {
+    lib.ffi_view_lines(this.handle, lines)
+  }
+
+  fileText(file: number): string {
+    return lib.ffi_file_text(this.handle, file).toString()
+  }
+
+  snapshot(): Snapshot {
+    const h = this.handle
+    const files = []
+    for (let it = 0; it < lib.ffi_num_files(h); it++) {
+      files.push({ name: lib.ffi_file_name(h, it).toString(), path: lib.ffi_file_path(h, it).toString() })
+    }
+
+    const breakpoints = []
+    for (let it = 0; it < lib.ffi_num_breakpoints(h); it++) {
+      breakpoints.push({
+        file: lib.ffi_breakpoint_file(h, it),
+        line: lib.ffi_breakpoint_line(h, it),
+        active: lib.ffi_breakpoint_active(h, it),
+      })
+    }
+
+    // Mirror ui_pick_list: a PICK_ROWS window ending at the best match,
+    // pulled back to keep the cursor visible.
+    const open = lib.ffi_pick_open(h)
+    const total = open ? lib.ffi_pick_num_matches(h) : 0
+    const cursor = open ? lib.ffi_pick_cursor(h) : 0
+    let start = total > PICK_ROWS ? total - PICK_ROWS : 0
+    if (cursor < start) start = cursor
+    const end = Math.min(start + PICK_ROWS, total)
+    const rows = []
+    for (let it = start; it < end; it++) {
+      rows.push({ index: it, label: lib.ffi_pick_match(h, it).toString() })
+    }
+
+    return {
+      files,
+      activeFile: lib.ffi_active_file(h),
+      cursorLine: lib.ffi_cursor_line(h),
+      cursorCol: lib.ffi_cursor_col(h),
+      scroll: lib.ffi_scroll(h),
+      breakpoints,
+      pick: {
+        open,
+        query: open ? lib.ffi_pick_query(h).toString() : "",
+        cursor,
+        total,
+        start,
+        rows,
+        preview: open ? lib.ffi_pick_preview(h).toString() : "",
+      },
+      edit: { open: lib.ffi_edit_open(h), text: lib.ffi_edit_text(h).toString() },
+      binary: lib.ffi_binary(h).toString(),
+      currentFile: lib.ffi_current_file(h),
+      currentLine: lib.ffi_current_line(h),
+    }
+  }
+}
