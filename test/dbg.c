@@ -1148,7 +1148,7 @@ UTEST_F(dbg, viz_sp_da_lens_summarizes_and_expands) {
   run_to_fixture_bp(utest_result, &dbg);
 
   // sp_da(T) erases to T*, so only the lens can bind the module
-  dbg_watch_set_viz(&dbg, sp_str_lit("nums"), sp_str_lit("sp_da"));
+  dbg_watch_set_viz(&dbg, wid_local(dbg.wids, sp_str_lit("nums")), sp_str_lit("sp_da"));
 
   u32 index = find_watch_index(&dbg, "nums");
   ASSERT_LT(index, (u32)sp_da_size(dbg.watches));
@@ -1181,7 +1181,7 @@ UTEST_F(dbg, watch_window_virtualizes_rows) {
   dbg_t dbg = sp_zero;
   run_to_fixture_bp(utest_result, &dbg);
 
-  dbg_watch_set_viz(&dbg, sp_str_lit("nums"), sp_str_lit("sp_da"));
+  dbg_watch_set_viz(&dbg, wid_local(dbg.wids, sp_str_lit("nums")), sp_str_lit("sp_da"));
   u32 index = find_watch_index(&dbg, "nums");
   ASSERT_LT(index, (u32)sp_da_size(dbg.watches));
   dbg_apply(&dbg, (act_t) { .kind = ACT_WATCH_EXPAND, .watch = { .index = index } });
@@ -1248,6 +1248,142 @@ UTEST_F(dbg, lldb_viz_applies_to_expr_watches) {
     if (!sp_str_equal_cstr(dbg.watches[it].name, "str")) continue;
     EXPECT_STREQ("\"hello\"", sp_str_to_cstr(tc.mem, dbg.watches[it].value));
   }
+
+  bk_free(dbg.bk);
+}
+
+UTEST_F(dbg, wid_interns_and_displays_paths) {
+  wid_table_t* wids = wid_table_new(tc.mem, tc.intern);
+
+  wid_t str = wid_local(wids, sp_str_lit("str"));
+  ASSERT_NE(str, 0u);
+  EXPECT_EQ(str, wid_local(wids, sp_str_lit("str")));
+  EXPECT_EQ(wid_parent(wids, str), 0u);
+  EXPECT_STREQ("str", sp_str_to_cstr(tc.mem, wid_display(wids, str)));
+
+  // same name as a local, but a different root kind is a different identity
+  wid_t expr = wid_expr(wids, sp_str_lit("str"));
+  EXPECT_NE(expr, str);
+
+  wid_t len = wid_child(wids, str, WID_MEMBER, 1, sp_str_lit("len"));
+  ASSERT_NE(len, 0u);
+  EXPECT_EQ(len, wid_child(wids, str, WID_MEMBER, 1, sp_str_lit("len")));
+  EXPECT_EQ(wid_parent(wids, len), str);
+  EXPECT_EQ(wid_index(wids, len), 1u);
+  EXPECT_EQ(wid_kind(wids, len), WID_MEMBER);
+  EXPECT_STREQ("str.len", sp_str_to_cstr(tc.mem, wid_display(wids, len)));
+
+  wid_t nums = wid_local(wids, sp_str_lit("nums"));
+  wid_t third = wid_child(wids, nums, WID_INDEX, 2, sp_zero_s(sp_str_t));
+  EXPECT_STREQ("nums[2]", sp_str_to_cstr(tc.mem, wid_display(wids, third)));
+
+  wid_t ptr = wid_local(wids, sp_str_lit("ptr"));
+  wid_t pointee = wid_child(wids, ptr, WID_DEREF, 0, sp_str_lit("*ptr"));
+  wid_t pointee_len = wid_child(wids, pointee, WID_MEMBER, 1, sp_str_lit("len"));
+  EXPECT_STREQ("(*ptr).len", sp_str_to_cstr(tc.mem, wid_display(wids, pointee_len)));
+}
+
+UTEST_F(dbg, series_ring_wraps_and_keeps_ticks) {
+  series_store_t* series = series_new(tc.mem);
+  wid_table_t* wids = wid_table_new(tc.mem, tc.intern);
+  wid_t x = wid_local(wids, sp_str_lit("x"));
+
+  EXPECT_EQ(series_count(series, x), 0u);
+
+  sp_for(it, SERIES_CAP + 10) {
+    series_advance(series);
+    series_push(series, x, (bk_num_t) { .kind = BK_NUM_F64, .f = (f64)it });
+  }
+
+  EXPECT_EQ(series_count(series, x), (u32)SERIES_CAP);
+  series_sample_t oldest = series_at(series, x, 0);
+  EXPECT_EQ(oldest.tick, 11u);
+  EXPECT_EQ(oldest.num.f, 10.0);
+  series_sample_t newest = series_at(series, x, SERIES_CAP - 1);
+  EXPECT_EQ(newest.tick, (u32)(SERIES_CAP + 10));
+  EXPECT_EQ(newest.num.f, (f64)(SERIES_CAP + 9));
+  EXPECT_EQ(series_sample_f64(newest), (f64)(SERIES_CAP + 9));
+
+  // pointers keep their exact bits; doubles would round past 2^53
+  wid_t p = wid_local(wids, sp_str_lit("p"));
+  series_push(series, p, (bk_num_t) { .kind = BK_NUM_U64, .u = (1ull << 53) + 1 });
+  EXPECT_EQ(series_at(series, p, 0).num.u, (1ull << 53) + 1);
+
+  series_clear(series);
+  EXPECT_EQ(series_count(series, x), 0u);
+  EXPECT_EQ(series_tick(series), 0u);
+}
+
+UTEST_F(dbg, lldb_history_samples_scalars_across_stops) {
+  dbg_t dbg = sp_zero;
+  run_to_fixture_bp(utest_result, &dbg);
+
+  // one stop, one tick; scalars and struct members have one sample each
+  EXPECT_EQ(series_tick(dbg.series), 1u);
+
+  wid_t x = wid_local(dbg.wids, sp_str_lit("x"));
+  ASSERT_EQ(series_count(dbg.series, x), 1u);
+  EXPECT_EQ(series_at(dbg.series, x, 0).tick, 1u);
+  EXPECT_EQ(series_at(dbg.series, x, 0).num.kind, BK_NUM_S64);
+  EXPECT_EQ(series_at(dbg.series, x, 0).num.s, 3);
+
+  wid_t str = wid_local(dbg.wids, sp_str_lit("str"));
+  wid_t len = wid_child(dbg.wids, str, WID_MEMBER, 1, sp_str_lit("len"));
+  ASSERT_EQ(series_count(dbg.series, len), 1u);
+  EXPECT_EQ(series_at(dbg.series, len, 0).num.kind, BK_NUM_U64);
+  EXPECT_EQ(series_at(dbg.series, len, 0).num.u, 5u);
+
+  // pointers are sampled by address, exactly
+  wid_t ptr = wid_local(dbg.wids, sp_str_lit("ptr"));
+  ASSERT_EQ(series_count(dbg.series, ptr), 1u);
+  EXPECT_EQ(series_at(dbg.series, ptr, 0).num.kind, BK_NUM_U64);
+  EXPECT_NE(series_at(dbg.series, ptr, 0).num.u, 0u);
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_NEXT });
+  ASSERT_TRUE(poll_until(&dbg, BK_STATE_STOPPED));
+
+  EXPECT_EQ(series_tick(dbg.series), 2u);
+  ASSERT_EQ(series_count(dbg.series, x), 2u);
+  EXPECT_EQ(series_at(dbg.series, x, 1).tick, 2u);
+  EXPECT_EQ(series_at(dbg.series, x, 1).num.s, 3);
+
+  // ptr holds &str at both stops
+  ASSERT_EQ(series_count(dbg.series, ptr), 2u);
+  EXPECT_EQ(series_at(dbg.series, ptr, 1).num.u, series_at(dbg.series, ptr, 0).num.u);
+
+  // total is assigned by the stepped-over line, so its second sample is 7
+  wid_t total = wid_local(dbg.wids, sp_str_lit("total"));
+  ASSERT_EQ(series_count(dbg.series, total), 2u);
+  EXPECT_EQ(series_at(dbg.series, total, 1).num.s, 7);
+
+  // rerunning clears history back to tick zero, then the stop samples anew
+  dbg_apply(&dbg, (act_t) { .kind = ACT_RUN });
+  ASSERT_TRUE(poll_until(&dbg, BK_STATE_STOPPED));
+  EXPECT_EQ(series_tick(dbg.series), 1u);
+  EXPECT_EQ(series_count(dbg.series, x), 1u);
+
+  bk_free(dbg.bk);
+}
+
+UTEST_F(dbg, lldb_expand_and_viz_key_by_identity) {
+  dbg_t dbg = sp_zero;
+  run_to_fixture_bp(utest_result, &dbg);
+
+  // expansion state set through actions round-trips through the id map
+  u32 index = find_watch_index(&dbg, "str");
+  ASSERT_LT(index, (u32)sp_da_size(dbg.watches));
+  wid_t str = wid_local(dbg.wids, sp_str_lit("str"));
+  EXPECT_EQ(dbg.watches[index].id, str);
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_WATCH_EXPAND, .watch = { .index = index } });
+  bool* expanded = sp_ht_getp(dbg.watch_expands, str);
+  ASSERT_NE(expanded, SP_NULLPTR);
+  EXPECT_TRUE(*expanded);
+
+  // the materialized member row carries the structured child identity
+  index = find_watch_index(&dbg, "str");
+  wid_t len = wid_child(dbg.wids, str, WID_MEMBER, 1, sp_str_lit("len"));
+  EXPECT_EQ(dbg.watches[index + 2].id, len);
 
   bk_free(dbg.bk);
 }

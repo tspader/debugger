@@ -119,9 +119,12 @@ void dbg_init(dbg_t* dbg, sp_mem_t mem, sp_intern_t* intern) {
   dbg->exprs = sp_da_new(mem, sp_str_t);
   dbg->tops = sp_da_new(mem, dbg_top_t);
   dbg->projects = sp_da_new(mem, sp_str_t);
-  sp_str_ht_init(mem, dbg->watch_modes);
-  sp_str_ht_init(mem, dbg->watch_vizs);
-  sp_str_ht_init(mem, dbg->watch_expands);
+  dbg->wids = wid_table_new(mem, intern);
+  dbg->series = series_new(mem);
+  sp_ht_init(mem, dbg->watch_modes);
+  sp_ht_init(mem, dbg->watch_vizs);
+  sp_ht_init(mem, dbg->watch_expands);
+  sp_str_ht_init(mem, dbg->restored_vizs);
   dbg->watch_count = 64;
   dbg->watch_dirty = true;
   sp_str_ht_init(mem, dbg->previews);
@@ -383,13 +386,13 @@ void dbg_apply(dbg_t* dbg, act_t action) {
     } break;
     case ACT_WATCH_TOGGLE: {
       if (action.watch.index >= sp_da_size(dbg->watches)) break;
-      sp_str_t path = dbg->watches[action.watch.index].path;
-      dbg_watch_mode_t* mode = sp_str_ht_get(dbg->watch_modes, path);
+      wid_t id = dbg->watches[action.watch.index].id;
+      dbg_watch_mode_t* mode = sp_ht_getp(dbg->watch_modes, id);
       if (mode) {
         *mode = (*mode == DBG_WATCH_RAW) ? DBG_WATCH_AUTO : DBG_WATCH_RAW;
       }
       else {
-        sp_str_ht_insert(dbg->watch_modes, path, DBG_WATCH_RAW);
+        sp_ht_insert(dbg->watch_modes, id, DBG_WATCH_RAW);
       }
       dbg->watch_dirty = true;
       dbg_watch_window(dbg, dbg->watch_first, dbg->watch_count);
@@ -398,19 +401,19 @@ void dbg_apply(dbg_t* dbg, act_t action) {
       if (action.watch.index >= sp_da_size(dbg->watches)) break;
       dbg_watch_t* row = &dbg->watches[action.watch.index];
       if (!row->expandable) break;
-      bool* state = sp_str_ht_get(dbg->watch_expands, row->path);
+      bool* state = sp_ht_getp(dbg->watch_expands, row->id);
       if (state) {
         *state = !*state;
       }
       else {
-        sp_str_ht_insert(dbg->watch_expands, row->path, true);
+        sp_ht_insert(dbg->watch_expands, row->id, true);
       }
       dbg->watch_dirty = true;
       dbg_watch_window(dbg, dbg->watch_first, dbg->watch_count);
     } break;
     case ACT_WATCH_VIZ: {
       if (action.watch.index >= sp_da_size(dbg->watches)) break;
-      dbg->viz_target = dbg->watches[action.watch.index].path;
+      dbg->viz_target = dbg->watches[action.watch.index].id;
       pick_open(&dbg->pick);
       dbg_pick_vizs(dbg);
     } break;
@@ -687,6 +690,7 @@ void dbg_run(dbg_t* dbg) {
   }
   dbg->current_line = 0;
   dbg_watch_reset(dbg);
+  series_clear(dbg->series);
 }
 
 void dbg_viz_load(dbg_t* dbg, sp_str_t dir) {
@@ -704,47 +708,38 @@ void dbg_viz_load(dbg_t* dbg, sp_str_t dir) {
   sp_mem_end_scratch(marker);
 }
 
-static bool dbg_watch_raw(dbg_t* dbg, sp_str_t path) {
-  dbg_watch_mode_t* mode = sp_str_ht_get(dbg->watch_modes, path);
+static bool dbg_watch_raw(dbg_t* dbg, wid_t id) {
+  dbg_watch_mode_t* mode = sp_ht_getp(dbg->watch_modes, id);
   return mode && *mode == DBG_WATCH_RAW;
 }
 
-static sp_str_t dbg_watch_value(dbg_t* dbg, sp_str_t path, bk_val_t val, sp_str_t fallback) {
-  if (!dbg_watch_raw(dbg, path)) {
+static sp_str_t dbg_watch_value(dbg_t* dbg, wid_t id, bk_val_t val, sp_str_t fallback) {
+  if (!dbg_watch_raw(dbg, id)) {
     sp_str_t summary = sp_zero;
-    if (viz_summarize(dbg->viz, dbg->bk, val, dbg_watch_viz(dbg, path), dbg->mem, &summary)) {
+    if (viz_summarize(dbg->viz, dbg->bk, val, dbg_watch_viz(dbg, id), dbg->mem, &summary)) {
       return summary;
     }
   }
   return fallback;
 }
 
-// The watch panel is a virtualized tree. Top-level watches (dbg->tops) are
-// its roots; only expanded nodes are materialized (dbg_node_t), and collapsed
-// descendants exist as row counts. The visible window of rows (dbg->watches)
-// is rebuilt from the tree on demand, so a million-element container costs
-// one count and a screenful of rows.
-
-#define DBG_PATH_SEP ((c8)0x1f)
 #define DBG_WATCH_WINDOW_DEFAULT 64
 
 struct dbg_node_t {
-  sp_str_t path;
+  wid_t id;
   sp_str_t name;
   bk_val_t val;
-  bool viz;    // children served by a viz module; else debugger children
-  u64 index;   // child index within the parent
-  u64 count;   // direct child rows
-  u64 total;   // count plus rows contributed by expanded descendants
-  sp_da(dbg_node_t*) kids;  // materialized expanded children, by index
+  bool viz;
+  u64 index;
+  u64 count;
+  u64 total;
+  sp_da(dbg_node_t*) kids;
 };
 
-// How many rows a value expands into: a viz module wins, then the debugger's
-// own children.
-static u64 dbg_val_rows(dbg_t* dbg, sp_str_t path, bk_val_t val, bool* viz) {
+static u64 dbg_val_rows(dbg_t* dbg, wid_t id, bk_val_t val, bool* viz) {
   bool from_viz = false;
   u64 count = 0;
-  if (val && viz_expand(dbg->viz, dbg->bk, val, dbg_watch_viz(dbg, path), &count)) {
+  if (val && viz_expand(dbg->viz, dbg->bk, val, dbg_watch_viz(dbg, id), &count)) {
     from_viz = true;
   }
   else if (val) {
@@ -754,20 +749,23 @@ static u64 dbg_val_rows(dbg_t* dbg, sp_str_t path, bk_val_t val, bool* viz) {
   return count;
 }
 
-static sp_str_t dbg_child_path(dbg_t* dbg, sp_str_t parent, u64 index) {
-  c8 sep = DBG_PATH_SEP;
-  return sp_fmt(dbg->mem, "{}{}{}", sp_fmt_str(parent), sp_fmt_str(sp_str(&sep, 1)), sp_fmt_uint(index)).value;
+static wid_t dbg_child_wid(dbg_t* dbg, dbg_node_t* node, u64 index, sp_str_t name) {
+  wid_kind_t kind = WID_INDEX;
+  if (!node->viz && node->val) {
+    switch (bk_type_kind(dbg->bk, bk_val_type(dbg->bk, node->val))) {
+      case BK_TYPE_STRUCT: kind = WID_MEMBER; break;
+      case BK_TYPE_PTR: kind = WID_DEREF; break;
+      default: break;
+    }
+  }
+  return wid_child(dbg->wids, node->id, kind, index, name);
 }
 
-// If path names a direct child of parent, yields its child index. Top-level
-// paths are watch names; deeper levels append separator-delimited indices.
-static bool dbg_path_child(dbg_t* dbg, sp_str_t parent, sp_str_t path, u64* out) {
-  if (sp_str_empty(parent)) {
-    sp_for(it, path.len) {
-      if (path.data[it] == DBG_PATH_SEP) return false;
-    }
+static bool dbg_wid_child(dbg_t* dbg, dbg_node_t* node, wid_t id, u64* out) {
+  if (!node->id) {
+    if (wid_parent(dbg->wids, id)) return false;
     sp_da_for(dbg->tops, it) {
-      if (sp_str_equal(dbg->tops[it].name, path)) {
+      if (dbg->tops[it].id == id) {
         *out = it;
         return true;
       }
@@ -775,30 +773,20 @@ static bool dbg_path_child(dbg_t* dbg, sp_str_t parent, sp_str_t path, u64* out)
     return false;
   }
 
-  if (path.len < parent.len + 2) return false;
-  if (!sp_str_starts_with(path, parent)) return false;
-  if (path.data[parent.len] != DBG_PATH_SEP) return false;
-
-  u64 index = 0;
-  for (u32 it = parent.len + 1; it < path.len; it++) {
-    c8 c = path.data[it];
-    if (c < '0' || c > '9') return false;
-    index = index * 10 + (u64)(c - '0');
-  }
-  *out = index;
+  if (wid_parent(dbg->wids, id) != node->id) return false;
+  *out = wid_index(dbg->wids, id);
   return true;
 }
 
-// One child of an expanded node: its value handle and display label.
 static bk_val_t dbg_node_child(dbg_t* dbg, dbg_node_t* node, u64 index, sp_str_t* name) {
-  if (sp_str_empty(node->path)) {
+  if (!node->id) {
     if (index >= sp_da_size(dbg->tops)) return 0;
     *name = dbg->tops[index].name;
     return dbg->tops[index].val;
   }
   if (node->viz) {
     viz_row_t row = sp_zero;
-    if (viz_expand_rows(dbg->viz, dbg->bk, node->val, dbg_watch_viz(dbg, node->path), index, 1, &row, dbg->mem) != 1) return 0;
+    if (viz_expand_rows(dbg->viz, dbg->bk, node->val, dbg_watch_viz(dbg, node->id), index, 1, &row, dbg->mem) != 1) return 0;
     *name = sp_str_empty(row.name) ? sp_fmt(dbg->mem, "[{}]", sp_fmt_uint(index)).value : row.name;
     return row.val;
   }
@@ -809,26 +797,26 @@ static bk_val_t dbg_node_child(dbg_t* dbg, dbg_node_t* node, u64 index, sp_str_t
   return val;
 }
 
-static dbg_node_t* dbg_node_build(dbg_t* dbg, sp_str_t path, sp_str_t name, bk_val_t val, u64 index) {
+static dbg_node_t* dbg_node_build(dbg_t* dbg, wid_t id, sp_str_t name, bk_val_t val, u64 index) {
   dbg_node_t* node = sp_alloc_type(dbg->mem, dbg_node_t);
-  node->path = path;
+  node->id = id;
   node->name = name;
   node->val = val;
   node->index = index;
   node->kids = sp_da_new(dbg->mem, dbg_node_t*);
 
-  if (sp_str_empty(path)) {
+  if (!id) {
     node->count = sp_da_size(dbg->tops);
   }
   else {
-    node->count = dbg_val_rows(dbg, path, val, &node->viz);
+    node->count = dbg_val_rows(dbg, id, val, &node->viz);
   }
   node->total = node->count;
 
-  sp_str_ht_for_kv(dbg->watch_expands, it) {
+  sp_ht_for_kv(dbg->watch_expands, it) {
     if (!*it.val) continue;
     u64 child = 0;
-    if (!dbg_path_child(dbg, path, *it.key, &child)) continue;
+    if (!dbg_wid_child(dbg, node, *it.key, &child)) continue;
     if (child >= node->count) continue;
 
     sp_str_t child_name = sp_zero;
@@ -846,14 +834,14 @@ static dbg_node_t* dbg_node_build(dbg_t* dbg, sp_str_t path, sp_str_t name, bk_v
   return node;
 }
 
-static void dbg_emit_row(dbg_t* dbg, sp_str_t path, sp_str_t name, sp_str_t type, sp_str_t fallback, bk_val_t val, u32 depth, bool expanded) {
+static void dbg_emit_row(dbg_t* dbg, wid_t id, sp_str_t name, sp_str_t type, sp_str_t fallback, bk_val_t val, u32 depth, bool expanded) {
   dbg_watch_t watch = {
-    .path = path,
+    .id = id,
     .name = name,
     .type = type,
-    .value = dbg_watch_value(dbg, path, val, fallback),
+    .value = dbg_watch_value(dbg, id, val, fallback),
     .depth = depth,
-    .expandable = dbg_val_rows(dbg, path, val, SP_NULLPTR) > 0,
+    .expandable = dbg_val_rows(dbg, id, val, SP_NULLPTR) > 0,
     .expanded = expanded,
   };
   sp_da_push(dbg->watches, watch);
@@ -861,19 +849,19 @@ static void dbg_emit_row(dbg_t* dbg, sp_str_t path, sp_str_t name, sp_str_t type
 
 static void dbg_emit_top(dbg_t* dbg, u64 index, bool expanded) {
   dbg_top_t* top = &dbg->tops[index];
-  dbg_emit_row(dbg, top->name, top->name, top->type, top->fallback, top->val, 0, expanded);
+  dbg_emit_row(dbg, top->id, top->name, top->type, top->fallback, top->val, 0, expanded);
 }
 
-static void dbg_emit_val(dbg_t* dbg, sp_str_t path, sp_str_t name, bk_val_t val, u32 depth, bool expanded) {
+static void dbg_emit_val(dbg_t* dbg, wid_t id, sp_str_t name, bk_val_t val, u32 depth, bool expanded) {
   bk_var_t var = bk_val_var(dbg->bk, val);
   sp_str_t type = sp_str_copy(dbg->mem, sp_cstr_as_str(var.type));
   sp_str_t fallback = sp_str_copy(dbg->mem, sp_cstr_as_str(var.value));
-  dbg_emit_row(dbg, path, name, type, fallback, val, depth, expanded);
+  dbg_emit_row(dbg, id, name, type, fallback, val, depth, expanded);
 }
 
 // Emit collapsed children [first, first + count) of node.
 static void dbg_emit_span(dbg_t* dbg, dbg_node_t* node, u64 first, u64 count, u32 depth) {
-  if (sp_str_empty(node->path)) {
+  if (!node->id) {
     sp_for(it, count) {
       dbg_emit_top(dbg, first + it, false);
     }
@@ -882,11 +870,11 @@ static void dbg_emit_span(dbg_t* dbg, dbg_node_t* node, u64 first, u64 count, u3
 
   if (node->viz) {
     viz_row_t* rows = sp_alloc_n(dbg->mem, viz_row_t, (u32)count);
-    u32 got = viz_expand_rows(dbg->viz, dbg->bk, node->val, dbg_watch_viz(dbg, node->path), first, (u32)count, rows, dbg->mem);
+    u32 got = viz_expand_rows(dbg->viz, dbg->bk, node->val, dbg_watch_viz(dbg, node->id), first, (u32)count, rows, dbg->mem);
     sp_for(it, got) {
       u64 index = first + it;
       sp_str_t name = sp_str_empty(rows[it].name) ? sp_fmt(dbg->mem, "[{}]", sp_fmt_uint(index)).value : rows[it].name;
-      dbg_emit_val(dbg, dbg_child_path(dbg, node->path, index), name, rows[it].val, depth, false);
+      dbg_emit_val(dbg, dbg_child_wid(dbg, node, index, rows[it].name), name, rows[it].val, depth, false);
     }
     return;
   }
@@ -896,7 +884,7 @@ static void dbg_emit_span(dbg_t* dbg, dbg_node_t* node, u64 first, u64 count, u3
     sp_str_t name = sp_zero;
     bk_val_t val = dbg_node_child(dbg, node, index, &name);
     if (!val) continue;
-    dbg_emit_val(dbg, dbg_child_path(dbg, node->path, index), name, val, depth, false);
+    dbg_emit_val(dbg, dbg_child_wid(dbg, node, index, name), name, val, depth, false);
   }
 }
 
@@ -921,11 +909,11 @@ static void dbg_emit_window(dbg_t* dbg, dbg_node_t* node, u64 base, u64 first, u
     if (!kid) break;
 
     if (cursor >= first && cursor < opl) {
-      if (sp_str_empty(node->path)) {
+      if (!node->id) {
         dbg_emit_top(dbg, kid->index, true);
       }
       else {
-        dbg_emit_val(dbg, kid->path, kid->name, kid->val, depth, true);
+        dbg_emit_val(dbg, kid->id, kid->name, kid->val, depth, true);
       }
     }
     cursor++;
@@ -944,7 +932,7 @@ void dbg_watch_window(dbg_t* dbg, u64 first, u32 count) {
   if (!dbg->watch_dirty && dbg->watch_root && first == dbg->watch_first && count == dbg->watch_count) return;
 
   if (dbg->watch_dirty || !dbg->watch_root) {
-    dbg->watch_root = dbg_node_build(dbg, sp_str_lit(""), sp_str_lit(""), 0, 0);
+    dbg->watch_root = dbg_node_build(dbg, 0, sp_str_lit(""), 0, 0);
   }
 
   u64 total = dbg->watch_root->total;
@@ -968,13 +956,48 @@ static void dbg_watch_reset(dbg_t* dbg) {
   dbg->watch_dirty = true;
 }
 
+#define DBG_SAMPLE_MAX_DEPTH 3
+#define DBG_SAMPLE_MAX_CHILDREN 16
+
+static void dbg_sample_val(dbg_t* dbg, wid_t id, bk_val_t val, u32 depth) {
+  if (!id || !val) return;
+
+  bk_num_t num = bk_val_num(dbg->bk, val);
+  if (num.kind != BK_NUM_NONE) {
+    series_push(dbg->series, id, num);
+    return;
+  }
+
+  if (depth >= DBG_SAMPLE_MAX_DEPTH) return;
+  bk_type_kind_t kind = bk_type_kind(dbg->bk, bk_val_type(dbg->bk, val));
+  if (kind != BK_TYPE_STRUCT && kind != BK_TYPE_ARRAY) return;
+
+  u32 count = sp_min(bk_val_num_children(dbg->bk, val), DBG_SAMPLE_MAX_CHILDREN);
+  sp_for(it, count) {
+    bk_val_t child = bk_val_child(dbg->bk, val, it);
+    if (!child) continue;
+    wid_kind_t seg = kind == BK_TYPE_STRUCT ? WID_MEMBER : WID_INDEX;
+    sp_str_t name = sp_cstr_as_str(bk_val_var(dbg->bk, child).name);
+    dbg_sample_val(dbg, wid_child(dbg->wids, id, seg, it, name), child, depth + 1);
+  }
+}
+
+static void dbg_sample_watches(dbg_t* dbg) {
+  series_advance(dbg->series);
+  sp_da_for(dbg->tops, it) {
+    dbg_sample_val(dbg, dbg->tops[it].id, dbg->tops[it].val, 0);
+  }
+}
+
 static void dbg_refresh_watches(dbg_t* dbg) {
   sp_da_clear(dbg->tops);
 
   sp_for(it, bk_num_locals(dbg->bk)) {
     bk_var_t var = bk_local(dbg->bk, it);
+    sp_str_t name = sp_str_copy(dbg->mem, sp_cstr_as_str(var.name));
     dbg_top_t top = {
-      .name = sp_str_copy(dbg->mem, sp_cstr_as_str(var.name)),
+      .id = wid_local(dbg->wids, name),
+      .name = name,
       .type = sp_str_copy(dbg->mem, sp_cstr_as_str(var.type)),
       .fallback = sp_str_copy(dbg->mem, sp_cstr_as_str(var.value)),
       .val = bk_local_val(dbg->bk, it),
@@ -988,6 +1011,7 @@ static void dbg_refresh_watches(dbg_t* dbg) {
     sp_mem_end_scratch(marker);
 
     dbg_top_t top = {
+      .id = wid_expr(dbg->wids, dbg->exprs[it]),
       .name = dbg->exprs[it],
       .type = sp_str_lit(""),
       .fallback = sp_str_lit("<error>"),
@@ -1005,21 +1029,34 @@ static void dbg_refresh_watches(dbg_t* dbg) {
   dbg_watch_window(dbg, dbg->watch_first, dbg->watch_count ? dbg->watch_count : DBG_WATCH_WINDOW_DEFAULT);
 }
 
-void dbg_watch_set_viz(dbg_t* dbg, sp_str_t name, sp_str_t viz) {
-  sp_str_t* current = sp_str_ht_get(dbg->watch_vizs, name);
+void dbg_watch_set_viz(dbg_t* dbg, wid_t id, sp_str_t viz) {
+  if (!id) return;
+  sp_str_t* current = sp_ht_getp(dbg->watch_vizs, id);
   if (current) {
     *current = sp_str_copy(dbg->mem, viz);
   }
   else {
-    sp_str_ht_insert(dbg->watch_vizs, sp_str_copy(dbg->mem, name), sp_str_copy(dbg->mem, viz));
+    sp_ht_insert(dbg->watch_vizs, id, sp_str_copy(dbg->mem, viz));
   }
   dbg->watch_dirty = true;
   dbg_watch_window(dbg, dbg->watch_first, dbg->watch_count);
 }
 
-sp_str_t dbg_watch_viz(dbg_t* dbg, sp_str_t name) {
-  sp_str_t* viz = sp_str_ht_get(dbg->watch_vizs, name);
-  return viz ? *viz : sp_zero_s(sp_str_t);
+sp_str_t dbg_watch_viz(dbg_t* dbg, wid_t id) {
+  sp_str_t* viz = sp_ht_getp(dbg->watch_vizs, id);
+  if (viz) return *viz;
+
+  if (id && !sp_str_ht_empty(dbg->restored_vizs)) {
+    sp_str_t display = wid_display(dbg->wids, id);
+    sp_str_t* pending = sp_str_ht_get(dbg->restored_vizs, display);
+    if (pending) {
+      sp_str_t value = *pending;
+      sp_ht_insert(dbg->watch_vizs, id, value);
+      sp_str_ht_erase(dbg->restored_vizs, display);
+      return value;
+    }
+  }
+  return sp_zero_s(sp_str_t);
 }
 
 void dbg_pick_vizs(dbg_t* dbg) {
@@ -1063,6 +1100,7 @@ static void dbg_on_stop(dbg_t* dbg) {
   }
 
   dbg_refresh_watches(dbg);
+  dbg_sample_watches(dbg);
 
   sp_da_for(dbg->breakpoints, it) {
     dbg_breakpoint_t* bp = &dbg->breakpoints[it];

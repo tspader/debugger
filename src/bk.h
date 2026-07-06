@@ -64,6 +64,26 @@ uint32_t    bk_val_num_children(bk_t* bk, bk_val_t val);
 bk_val_t    bk_val_child(bk_t* bk, bk_val_t val, uint32_t index);
 bk_val_t    bk_val_deref(bk_t* bk, bk_val_t val);
 uint64_t    bk_val_uint(bk_t* bk, bk_val_t val);
+
+// Exact numeric value of a scalar, tagged with its representation so no
+// precision is lost (pointers and 64-bit integers do not fit in a double).
+typedef enum {
+  BK_NUM_NONE,
+  BK_NUM_F64,
+  BK_NUM_U64,  // unsigned integers, bools, pointers
+  BK_NUM_S64,  // signed integers, enums
+} bk_num_kind_t;
+
+typedef struct {
+  bk_num_kind_t kind;
+  union {
+    double f;
+    uint64_t u;
+    int64_t s;
+  };
+} bk_num_t;
+
+bk_num_t    bk_val_num(bk_t* bk, bk_val_t val);
 bk_var_t    bk_val_var(bk_t* bk, bk_val_t val);
 uint32_t    bk_read_mem(bk_t* bk, uint64_t addr, void* buf, uint32_t len);
 bk_val_t    bk_eval(bk_t* bk, const char* expr);

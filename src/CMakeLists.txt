@@ -11,6 +11,8 @@ add_executable(dbg
   hl.c
   bk.cpp
   viz.c
+  wid.c
+  series.c
   intern/intern.c
 )
 add_dependencies(dbg viz_modules)

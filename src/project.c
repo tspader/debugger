@@ -61,7 +61,15 @@ static state_project_t proj_capture(dbg_t* dbg, sp_mem_t mem) {
     sp_da_push(project.watches, dbg->exprs[it]);
   }
 
-  sp_str_ht_for_kv(dbg->watch_vizs, it) {
+  sp_ht_for_kv(dbg->watch_vizs, it) {
+    state_view_t entry = {
+      .name = wid_display(dbg->wids, *it.key),
+      .viz = *it.val,
+    };
+    sp_da_push(project.views, entry);
+  }
+
+  sp_str_ht_for_kv(dbg->restored_vizs, it) {
     state_view_t entry = {
       .name = *it.key,
       .viz = *it.val,
@@ -201,7 +209,7 @@ void proj_restore(dbg_t* dbg) {
   sp_da_for(project->views, it) {
     state_view_t* view = &project->views[it];
     if (sp_str_empty(view->name) || sp_str_empty(view->viz)) continue;
-    dbg_watch_set_viz(dbg, sp_str_copy(dbg->mem, view->name), sp_str_copy(dbg->mem, view->viz));
+    sp_str_ht_insert(dbg->restored_vizs, sp_str_copy(dbg->mem, view->name), sp_str_copy(dbg->mem, view->viz));
   }
 
   if (active) {

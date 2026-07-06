@@ -315,6 +315,64 @@ uint64_t bk_val_uint(bk_t* bk, bk_val_t val) {
   return entry->value.GetValueAsUnsigned();
 }
 
+bk_num_t bk_val_num(bk_t* bk, bk_val_t val) {
+  bk_num_t num = {};
+  bk_val_entry_t* entry = bk_val_get(bk, val);
+  if (!entry) return num;
+
+  lldb::SBType canonical = entry->value.GetType().GetCanonicalType();
+  switch (canonical.GetTypeClass()) {
+    case lldb::eTypeClassEnumeration: {
+      num.kind = BK_NUM_S64;
+      num.s = entry->value.GetValueAsSigned();
+      return num;
+    }
+    case lldb::eTypeClassPointer:
+    case lldb::eTypeClassReference: {
+      num.kind = BK_NUM_U64;
+      num.u = entry->value.GetValueAsUnsigned();
+      return num;
+    }
+    case lldb::eTypeClassBuiltin: {
+      switch (canonical.GetBasicType()) {
+        case lldb::eBasicTypeFloat:
+        case lldb::eBasicTypeDouble: {
+          lldb::SBError err;
+          lldb::SBData data = entry->value.GetData();
+          if (data.GetByteSize() == sizeof(float)) {
+            num.f = data.GetFloat(err, 0);
+          }
+          else if (data.GetByteSize() == sizeof(double)) {
+            num.f = data.GetDouble(err, 0);
+          }
+          else {
+            return num;
+          }
+          num.kind = err.Success() ? BK_NUM_F64 : BK_NUM_NONE;
+          return num;
+        }
+        case lldb::eBasicTypeHalf:
+        case lldb::eBasicTypeLongDouble:
+        case lldb::eBasicTypeInvalid:
+        case lldb::eBasicTypeVoid:
+        case lldb::eBasicTypeNullPtr: return num;
+        default: {
+          if (canonical.GetTypeFlags() & lldb::eTypeIsSigned) {
+            num.kind = BK_NUM_S64;
+            num.s = entry->value.GetValueAsSigned();
+          }
+          else {
+            num.kind = BK_NUM_U64;
+            num.u = entry->value.GetValueAsUnsigned();
+          }
+          return num;
+        }
+      }
+    }
+    default: return num;
+  }
+}
+
 bk_var_t bk_val_var(bk_t* bk, bk_val_t val) {
   bk_var_t var = {};
   bk_val_entry_t* entry = bk_val_get(bk, val);

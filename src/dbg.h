@@ -7,9 +7,11 @@
 #include "pick.h"
 #include "bk.h"
 #include "viz.h"
+#include "wid.h"
+#include "series.h"
 
 typedef struct {
-  sp_str_t path;
+  wid_t id;
   sp_str_t name;
   sp_str_t type;
   sp_str_t value;
@@ -19,6 +21,7 @@ typedef struct {
 } dbg_watch_t;
 
 typedef struct {
+  wid_t id;
   sp_str_t name;
   sp_str_t type;
   sp_str_t fallback;
@@ -107,15 +110,18 @@ typedef struct {
   viz_t* viz;
   sp_da(sp_str_t) exprs;
   sp_da(dbg_top_t) tops;
-  sp_str_ht(dbg_watch_mode_t) watch_modes;
-  sp_str_ht(sp_str_t) watch_vizs;
-  sp_str_ht(bool) watch_expands;
+  wid_table_t* wids;
+  series_store_t* series;
+  sp_ht(wid_t, dbg_watch_mode_t) watch_modes;
+  sp_ht(wid_t, sp_str_t) watch_vizs;
+  sp_ht(wid_t, bool) watch_expands;
+  sp_str_ht(sp_str_t) restored_vizs;
   dbg_node_t* watch_root;
   u64 watch_first;
   u32 watch_count;
   u64 watch_total;
   bool watch_dirty;
-  sp_str_t viz_target;
+  wid_t viz_target;
   dbg_proj_t proj;
   sp_da(sp_str_t) projects;
 } dbg_t;
@@ -135,8 +141,8 @@ void              dbg_set_binary(dbg_t* dbg, sp_str_t path);
 void              dbg_viz_load(dbg_t* dbg, sp_str_t dir);
 void              dbg_watch_expr_add(dbg_t* dbg, sp_str_t expr);
 void              dbg_watch_window(dbg_t* dbg, u64 first, u32 count);
-void              dbg_watch_set_viz(dbg_t* dbg, sp_str_t name, sp_str_t viz);
-sp_str_t          dbg_watch_viz(dbg_t* dbg, sp_str_t name);
+void              dbg_watch_set_viz(dbg_t* dbg, wid_t id, sp_str_t viz);
+sp_str_t          dbg_watch_viz(dbg_t* dbg, wid_t id);
 void              dbg_pick_vizs(dbg_t* dbg);
 void              dbg_scan(dbg_t* dbg, bool binaries);
 hl_source_t*      dbg_preview_path(dbg_t* dbg, sp_str_t path);

@@ -72,6 +72,8 @@ add_executable(test_dbg
   ${SRC_DIR}/hl.c
   ${SRC_DIR}/bk.cpp
   ${SRC_DIR}/viz.c
+  ${SRC_DIR}/wid.c
+  ${SRC_DIR}/series.c
   ${SRC_DIR}/intern/intern.c
   dbg.c
 )
@@ -108,6 +110,8 @@ add_executable(test_project
   ${SRC_DIR}/hl.c
   ${SRC_DIR}/bk.cpp
   ${SRC_DIR}/viz.c
+  ${SRC_DIR}/wid.c
+  ${SRC_DIR}/series.c
   ${SRC_DIR}/intern/intern.c
   project/main.c
 )
