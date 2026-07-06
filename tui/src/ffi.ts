@@ -16,7 +16,8 @@ export const Panel = {
   Source: 0,
   Session: 1,
   Watches: 2,
-  Breakpoints: 3,
+  Stack: 3,
+  Breakpoints: 4,
 } as const
 
 // Mirrors dbg_edit_target_t in src/dbg.h.
@@ -60,6 +61,12 @@ const lib = dlopen(libPath(), {
   ffi_breakpoint_condition: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.cstring },
   ffi_breakpoint_hits: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.u32 },
   ffi_bp_cursor: { args: [FFIType.ptr], returns: FFIType.u32 },
+  ffi_num_frames: { args: [FFIType.ptr], returns: FFIType.u32 },
+  ffi_frame_function: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.cstring },
+  ffi_frame_file: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.cstring },
+  ffi_frame_line: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.u32 },
+  ffi_frame_cursor: { args: [FFIType.ptr], returns: FFIType.u32 },
+  ffi_frame_active: { args: [FFIType.ptr], returns: FFIType.u32 },
   ffi_num_watches: { args: [FFIType.ptr], returns: FFIType.u32 },
   ffi_watch_first: { args: [FFIType.ptr], returns: FFIType.u32 },
   ffi_watch_total: { args: [FFIType.ptr], returns: FFIType.u32 },
@@ -110,6 +117,9 @@ export interface Snapshot {
   sessionCursor: number
   breakpoints: { file: number; line: number; active: boolean; condition: string; hits: number }[] // line 1-based
   bpCursor: number
+  frames: { function: string; file: string; line: number }[]
+  frameCursor: number
+  frameActive: number
   watch: {
     first: number
     total: number
@@ -184,6 +194,15 @@ export class Dbg {
       })
     }
 
+    const frames = []
+    for (let it = 0; it < lib.ffi_num_frames(h); it++) {
+      frames.push({
+        function: lib.ffi_frame_function(h, it).toString(),
+        file: lib.ffi_frame_file(h, it).toString(),
+        line: lib.ffi_frame_line(h, it),
+      })
+    }
+
     const watchRows: WatchRow[] = []
     for (let it = 0; it < lib.ffi_num_watches(h); it++) {
       watchRows.push({
@@ -224,6 +243,9 @@ export class Dbg {
       sessionCursor: lib.ffi_session_cursor(h),
       breakpoints,
       bpCursor: lib.ffi_bp_cursor(h),
+      frames,
+      frameCursor: lib.ffi_frame_cursor(h),
+      frameActive: lib.ffi_frame_active(h),
       watch: {
         first: lib.ffi_watch_first(h),
         total: lib.ffi_watch_total(h),

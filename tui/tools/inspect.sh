@@ -12,6 +12,7 @@
 set -euo pipefail
 
 dir="$(cd "$(dirname "$0")" && pwd)"
+tui="$(dirname "$dir")"
 
 keys=""
 out="/tmp/dbg-tui-inspect"
@@ -19,7 +20,7 @@ width=140
 height=40
 wait=2
 keep=0
-root="$(dirname "$dir")"
+root="$(dirname "$tui")"
 state=""
 
 while [[ $# -gt 0 ]]; do
@@ -44,12 +45,12 @@ fi
 
 session="dbg-tui-$$"
 
-cmd=(bun run "$dir/src/index.tsx" --root "$root" --state "$state")
+cmd=(bun run "$tui/src/index.tsx" --root "$root" --state "$state")
 if [[ -n "$keys" ]]; then
     cmd+=(--script "$keys")
 fi
 
-tmux new-session -d -s "$session" -x "$width" -y "$height" "cd ${dir@Q} && ${cmd[*]@Q}"
+tmux new-session -d -s "$session" -x "$width" -y "$height" "cd ${tui@Q} && ${cmd[*]@Q}"
 
 sleep "$wait"
 

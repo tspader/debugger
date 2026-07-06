@@ -94,6 +94,7 @@ static const c8* dbg_source_main =
 
 static void dbg_refresh_watches(dbg_t* dbg);
 static void dbg_watch_reset(dbg_t* dbg);
+static void dbg_frames_reset(dbg_t* dbg);
 
 static void dbg_add_file(dbg_t* dbg, sp_str_t name, const c8* source) {
   sp_str_t text = sp_cstr_as_str(source);
@@ -113,6 +114,7 @@ void dbg_init(dbg_t* dbg, sp_mem_t mem, sp_intern_t* intern) {
   dbg->files = sp_da_new(mem, dbg_file_t);
   dbg->watches = sp_da_new(mem, dbg_watch_t);
   dbg->breakpoints = sp_da_new(mem, dbg_breakpoint_t);
+  dbg->frames = sp_da_new(mem, dbg_frame_t);
   pick_init(&dbg->pick, mem);
   dbg->paths = sp_da_new(mem, sp_str_t);
   dbg->edit.text = sp_da_new(mem, c8);
@@ -407,6 +409,12 @@ void dbg_apply(dbg_t* dbg, act_t action) {
           dbg->watch_cursor = (u64)row;
           dbg_watch_follow(dbg);
         } break;
+        case DBG_PANEL_STACK: {
+          u32 num = (u32)sp_da_size(dbg->frames);
+          if (!num) break;
+          s32 row = sp_clamp((s32)dbg->frame_cursor + action.move.dy, 0, (s32)num - 1);
+          dbg->frame_cursor = (u32)row;
+        } break;
         case DBG_PANEL_BREAKPOINTS: {
           u32 num = (u32)sp_da_size(dbg->breakpoints);
           if (!num) break;
@@ -433,6 +441,10 @@ void dbg_apply(dbg_t* dbg, act_t action) {
         case DBG_PANEL_WATCHES: {
           dbg->watch_cursor = top ? 0 : dbg->watch_total;
           dbg_watch_follow(dbg);
+        } break;
+        case DBG_PANEL_STACK: {
+          u32 num = (u32)sp_da_size(dbg->frames);
+          dbg->frame_cursor = (top || !num) ? 0 : num - 1;
         } break;
         case DBG_PANEL_BREAKPOINTS: {
           u32 num = (u32)sp_da_size(dbg->breakpoints);
@@ -465,6 +477,9 @@ void dbg_apply(dbg_t* dbg, act_t action) {
             dbg_watch_expand_toggle(dbg, (u32)(dbg->watch_cursor - dbg->watch_first));
           }
         } break;
+        case DBG_PANEL_STACK: {
+          dbg_frame_select(dbg, dbg->frame_cursor);
+        } break;
         case DBG_PANEL_BREAKPOINTS: {
           if (dbg->bp_cursor >= sp_da_size(dbg->breakpoints)) break;
           dbg_breakpoint_set_active(dbg, dbg->bp_cursor, !dbg->breakpoints[dbg->bp_cursor].active);
@@ -494,8 +509,20 @@ void dbg_apply(dbg_t* dbg, act_t action) {
     case ACT_NEXT: {
       if (dbg->bk) bk_next(dbg->bk);
     } break;
+    case ACT_STEP_IN: {
+      if (dbg->bk) bk_step_in(dbg->bk);
+    } break;
+    case ACT_STEP_OUT: {
+      if (dbg->bk) bk_step_out(dbg->bk);
+    } break;
     case ACT_CONTINUE: {
       if (dbg->bk) bk_continue(dbg->bk);
+    } break;
+    case ACT_PAUSE: {
+      if (dbg->bk) bk_pause(dbg->bk);
+    } break;
+    case ACT_FRAME_SELECT: {
+      dbg_frame_select(dbg, action.frame.index);
     } break;
     case ACT_FILE_CLOSE: {
       dbg_close_file(dbg, dbg->active_file);
@@ -696,6 +723,7 @@ void dbg_set_binary(dbg_t* dbg, sp_str_t path) {
   }
   sp_da_clear(dbg->breakpoints);
   dbg_watch_reset(dbg);
+  dbg_frames_reset(dbg);
   sp_da_clear(dbg->exprs);
   dbg->args = sp_zero_s(sp_str_t);
   dbg->current_line = 0;
@@ -812,6 +840,7 @@ void dbg_run(dbg_t* dbg) {
   }
   dbg->current_line = 0;
   dbg_watch_reset(dbg);
+  dbg_frames_reset(dbg);
   series_clear(dbg->series);
 }
 
@@ -1203,7 +1232,7 @@ void dbg_watch_expr_add(dbg_t* dbg, sp_str_t expr) {
   }
 }
 
-static void dbg_on_stop(dbg_t* dbg) {
+static void dbg_jump_to_stop(dbg_t* dbg) {
   sp_str_t path = sp_cstr_as_str(bk_stop_file(dbg->bk));
   u32 line = bk_stop_line(dbg->bk);
 
@@ -1225,7 +1254,37 @@ static void dbg_on_stop(dbg_t* dbg) {
     dbg->cursor.col = 0;
     dbg_follow_cursor(dbg);
   }
+}
 
+static void dbg_frames_reset(dbg_t* dbg) {
+  sp_da_clear(dbg->frames);
+  dbg->frame_cursor = 0;
+  dbg->frame_active = 0;
+}
+
+static void dbg_refresh_frames(dbg_t* dbg) {
+  dbg_frames_reset(dbg);
+  sp_for(it, bk_num_frames(dbg->bk)) {
+    dbg_frame_t frame = {
+      .function = sp_str_copy(dbg->mem, sp_cstr_as_str(bk_frame_function(dbg->bk, it))),
+      .file = sp_str_copy(dbg->mem, sp_cstr_as_str(bk_frame_file(dbg->bk, it))),
+      .line = bk_frame_line(dbg->bk, it),
+    };
+    sp_da_push(dbg->frames, frame);
+  }
+}
+
+void dbg_frame_select(dbg_t* dbg, u32 index) {
+  if (!dbg->bk) return;
+  if (!bk_frame_select(dbg->bk, index)) return;
+  dbg->frame_active = index;
+  dbg_jump_to_stop(dbg);
+  dbg_refresh_watches(dbg);
+}
+
+static void dbg_on_stop(dbg_t* dbg) {
+  dbg_jump_to_stop(dbg);
+  dbg_refresh_frames(dbg);
   dbg_refresh_watches(dbg);
   dbg_sample_watches(dbg);
 
@@ -1250,5 +1309,6 @@ void dbg_poll(dbg_t* dbg) {
   else if (bk_state(dbg->bk) == BK_STATE_EXITED && before != BK_STATE_EXITED) {
     dbg->current_line = 0;
     dbg_watch_reset(dbg);
+    dbg_frames_reset(dbg);
   }
 }

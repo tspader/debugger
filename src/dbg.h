@@ -70,6 +70,12 @@ typedef struct {
 } dbg_preview_t;
 
 typedef struct {
+  sp_str_t function;
+  sp_str_t file;
+  u32 line;
+} dbg_frame_t;
+
+typedef struct {
   u32 line;
   u32 col;
 } dbg_cursor_t;
@@ -80,6 +86,7 @@ typedef enum {
   DBG_PANEL_SOURCE,
   DBG_PANEL_SESSION,
   DBG_PANEL_WATCHES,
+  DBG_PANEL_STACK,
   DBG_PANEL_BREAKPOINTS,
   DBG_PANEL_COUNT,
 } dbg_panel_t;
@@ -117,6 +124,9 @@ typedef struct {
   dbg_panel_t panel;
   u32 session_cursor;
   u32 bp_cursor;
+  sp_da(dbg_frame_t) frames;
+  u32 frame_cursor;
+  u32 frame_active;
   // Cursor over the flattened watch rows; watch_total is the "add" row.
   u64 watch_cursor;
   u32 watch_view;
@@ -156,6 +166,7 @@ void              dbg_toggle_breakpoint(dbg_t* dbg, u32 file, u32 line);
 void              dbg_breakpoint_set_active(dbg_t* dbg, u32 index, bool active);
 void              dbg_run(dbg_t* dbg);
 void              dbg_poll(dbg_t* dbg);
+void              dbg_frame_select(dbg_t* dbg, u32 index);
 void              dbg_apply(dbg_t* dbg, act_t action);
 void              dbg_open_file(dbg_t* dbg, u32 file);
 void              dbg_open_path(dbg_t* dbg, sp_str_t path);

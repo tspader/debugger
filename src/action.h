@@ -15,7 +15,11 @@ typedef enum {
   ACT_BP_ACTIVE,
   ACT_RUN,
   ACT_NEXT,
+  ACT_STEP_IN,
+  ACT_STEP_OUT,
   ACT_CONTINUE,
+  ACT_PAUSE,
+  ACT_FRAME_SELECT,
   ACT_FILE_CLOSE,
   ACT_ARGS_EDIT,
   ACT_WATCH_EDIT,
@@ -45,6 +49,7 @@ typedef struct {
     struct { s32 lines; } scroll;
     struct { u32 index; } watch;
     struct { u32 index; bool active; } bp;
+    struct { u32 index; } frame;
     c8 ch;
   };
 } act_t;

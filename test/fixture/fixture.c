@@ -29,5 +29,8 @@ int main(int argc, char** argv) {
   int y = 4;
   int total = add(x, y);
   printf("%s %d %d %.*s %p %d\n", argv[0], total, argc, (int)str.len, str.data, (void*)ptr, nums[0]);
+  if (argc > 1 && argv[1][0] == 's') {
+    for (volatile int spin = 1; spin; ) {}
+  }
   return 0;
 }

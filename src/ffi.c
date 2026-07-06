@@ -162,6 +162,38 @@ u32 ffi_bp_cursor(ffi_t* ffi) {
   return ffi->dbg.bp_cursor;
 }
 
+static dbg_frame_t* ffi_frame(ffi_t* ffi, u32 index) {
+  if (index >= sp_da_size(ffi->dbg.frames)) return SP_NULLPTR;
+  return &ffi->dbg.frames[index];
+}
+
+u32 ffi_num_frames(ffi_t* ffi) {
+  return (u32)sp_da_size(ffi->dbg.frames);
+}
+
+const c8* ffi_frame_function(ffi_t* ffi, u32 index) {
+  dbg_frame_t* frame = ffi_frame(ffi, index);
+  return frame ? ffi_cstr(ffi, frame->function) : "";
+}
+
+const c8* ffi_frame_file(ffi_t* ffi, u32 index) {
+  dbg_frame_t* frame = ffi_frame(ffi, index);
+  return frame ? ffi_cstr(ffi, frame->file) : "";
+}
+
+u32 ffi_frame_line(ffi_t* ffi, u32 index) {
+  dbg_frame_t* frame = ffi_frame(ffi, index);
+  return frame ? frame->line : 0;
+}
+
+u32 ffi_frame_cursor(ffi_t* ffi) {
+  return ffi->dbg.frame_cursor;
+}
+
+u32 ffi_frame_active(ffi_t* ffi) {
+  return ffi->dbg.frame_active;
+}
+
 static dbg_watch_t* ffi_watch(ffi_t* ffi, u32 index) {
   if (index >= sp_da_size(ffi->dbg.watches)) return SP_NULLPTR;
   return &ffi->dbg.watches[index];

@@ -243,6 +243,7 @@ function Sidebar(props: {
     <box width={width()} flexDirection="column" backgroundColor={theme.bg.panel} flexShrink={0}>
       <Session state={props.state} display={props.display} />
       <Watches state={props.state} rowsRef={props.watchRowsRef} />
+      <Stack state={props.state} />
       <Breakpoints state={props.state} />
     </box>
   )
@@ -331,6 +332,36 @@ function Watches(props: { state: Snapshot; rowsRef: (r: BoxRenderable) => void }
           <text fg={theme.fg.muted}>{" watch: "}</text>
           <EditInline text={props.state.edit.text} />
         </Show>
+      </box>
+    </box>
+  )
+}
+
+function Stack(props: { state: Snapshot }) {
+  const focused = () => props.state.panel === Panel.Stack
+  const leaf = (path: string) => path.split("/").pop() ?? path
+
+  return (
+    <box flexDirection="column" flexGrow={2} flexBasis={0} overflow="hidden">
+      <PanelHeader title="Call Stack" focused={focused()} />
+      <box flexDirection="column" flexGrow={1} overflow="hidden">
+        <For each={props.state.frames}>
+          {(frame, index) => {
+            const selected = () => focused() && props.state.frameCursor === index()
+            const active = () => props.state.frameActive === index()
+            return (
+              <box height={1} flexDirection="row" flexShrink={0} backgroundColor={selected() ? theme.pickSelected : undefined}>
+                <text fg={theme.current.arrow}>{active() ? " ▶ " : "   "}</text>
+                <box flexGrow={1} flexDirection="row" overflow="hidden">
+                  <text fg={active() ? theme.fg.strong : theme.fg.primary}>{frame.function}</text>
+                  <Show when={frame.file}>
+                    <text fg={theme.fg.muted}>{`  ${leaf(frame.file)}:${frame.line}`}</text>
+                  </Show>
+                </box>
+              </box>
+            )
+          }}
+        </For>
       </box>
     </box>
   )

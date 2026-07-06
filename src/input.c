@@ -144,8 +144,17 @@ static act_t in_key_normal(in_t* in, in_key_t key) {
     case 'n': {
       act.kind = ACT_NEXT;
     } break;
+    case 's': {
+      act.kind = ACT_STEP_IN;
+    } break;
+    case 'S': {
+      act.kind = ACT_STEP_OUT;
+    } break;
     case 'c': {
       act.kind = ACT_CONTINUE;
+    } break;
+    case 'p': {
+      act.kind = ACT_PAUSE;
     } break;
     case 'w': {
       act.kind = ACT_WATCH_EDIT;

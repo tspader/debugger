@@ -9,6 +9,7 @@ typedef enum {
   UI_HIT_WATCH_ADD,
   UI_HIT_WATCH_TOGGLE,
   UI_HIT_WATCH_EXPAND,
+  UI_HIT_FRAME,
 } ui_hit_kind_t;
 
 static const struct {
@@ -148,6 +149,9 @@ static void ui_handle_hit(Clay_ElementId id, Clay_PointerData pointer, void* use
     } break;
     case UI_HIT_WATCH_EXPAND: {
       dbg_apply(ui_dbg, (act_t) { .kind = ACT_WATCH_EXPAND, .watch = { .index = index } });
+    } break;
+    case UI_HIT_FRAME: {
+      dbg_apply(ui_dbg, (act_t) { .kind = ACT_FRAME_SELECT, .frame = { .index = index } });
     } break;
   }
 
@@ -557,6 +561,62 @@ static void ui_watches(dbg_t* dbg) {
   }
 }
 
+static void ui_stack(dbg_t* dbg) {
+  CLAY(CLAY_ID("Stack"), {
+    .layout = {
+      .layoutDirection = CLAY_TOP_TO_BOTTOM,
+      .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0) },
+    },
+    .backgroundColor = ui_theme.bg.panel,
+  }) {
+    ui_panel_header(CLAY_STRING("Call Stack"));
+
+    CLAY(CLAY_ID("StackRows"), {
+      .layout = {
+        .layoutDirection = CLAY_TOP_TO_BOTTOM,
+        .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0) },
+      },
+      .clip = { .vertical = true, .childOffset = Clay_GetScrollOffset() },
+    }) {
+      sp_da_for(dbg->frames, it) {
+        dbg_frame_t* frame = &dbg->frames[it];
+        bool active = (u32)it == dbg->frame_active;
+        CLAY(CLAY_IDI("StackRow", (u32)it), {
+          .layout = {
+            .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(UI_ROW_HEIGHT) },
+            .childAlignment = { .y = CLAY_ALIGN_Y_CENTER },
+          },
+          .backgroundColor = Clay_Hovered() ? ui_theme.bg.hover : ui_theme.transparent,
+          .border = { .color = ui_theme.border.subtle, .width = { .bottom = 1 } },
+        }) {
+          Clay_OnHover(ui_handle_hit, ui_hit(UI_HIT_FRAME, (u32)it));
+
+          CLAY(CLAY_IDI("StackArrow", (u32)it), {
+            .layout = {
+              .sizing = { CLAY_SIZING_FIXED(26), CLAY_SIZING_GROW(0) },
+              .childAlignment = { CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER },
+            },
+          }) {
+            if (active) {
+              CLAY_TEXT(CLAY_STRING("▶"), CLAY_TEXT_CONFIG({
+                .fontId = UI_FONT_CODE,
+                .fontSize = 12,
+                .textColor = ui_theme.current.arrow,
+              }));
+            }
+          }
+
+          ui_cell(CLAY_SIZING_PERCENT(0.44f), frame->function, active ? ui_theme.fg.strong : ui_theme.fg.primary, UI_FONT_CODE);
+          sp_str_t where = sp_str_empty(frame->file)
+            ? sp_str_lit("")
+            : sp_fmt(ui_frame, "{}:{}", sp_fmt_str(sp_fs_get_name(frame->file)), sp_fmt_uint(frame->line)).value;
+          ui_cell(CLAY_SIZING_GROW(0), where, ui_theme.fg.muted, UI_FONT_CODE);
+        }
+      }
+    }
+  }
+}
+
 static void ui_breakpoints(dbg_t* dbg) {
   CLAY(CLAY_ID("Breakpoints"), {
     .layout = {
@@ -848,6 +908,7 @@ static void ui_sidebar(dbg_t* dbg) {
   }) {
     ui_session(dbg);
     ui_watches(dbg);
+    ui_stack(dbg);
     ui_breakpoints(dbg);
   }
 }

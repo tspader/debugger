@@ -41,6 +41,13 @@ const c8* ffi_breakpoint_condition(ffi_t* ffi, u32 index);
 u32       ffi_breakpoint_hits(ffi_t* ffi, u32 index);
 u32       ffi_bp_cursor(ffi_t* ffi);
 
+u32       ffi_num_frames(ffi_t* ffi);
+const c8* ffi_frame_function(ffi_t* ffi, u32 index);
+const c8* ffi_frame_file(ffi_t* ffi, u32 index);
+u32       ffi_frame_line(ffi_t* ffi, u32 index);
+u32       ffi_frame_cursor(ffi_t* ffi);
+u32       ffi_frame_active(ffi_t* ffi);
+
 // Watches are a window [watch_first, watch_first + num) into watch_total
 // flattened rows; the cursor is absolute (== total addresses the add row).
 u32       ffi_num_watches(ffi_t* ffi);

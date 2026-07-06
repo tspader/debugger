@@ -19,6 +19,12 @@ struct bk_type_entry_t {
   std::string name;
 };
 
+struct bk_frame_entry_t {
+  std::string function;
+  std::string file;
+  uint32_t line;
+};
+
 struct bk_t {
   lldb::SBDebugger debugger;
   lldb::SBTarget target;
@@ -30,6 +36,8 @@ struct bk_t {
   std::vector<bk_val_t> local_vals;
   std::deque<bk_type_entry_t> types;
   std::unordered_map<std::string, bk_type_t> type_ids;
+  std::vector<bk_frame_entry_t> frames;
+  uint32_t frame;
 };
 
 static bk_val_entry_t* bk_val_get(bk_t* bk, bk_val_t val) {
@@ -160,6 +168,8 @@ void bk_kill(bk_t* bk) {
   bk->local_vals.clear();
   bk->types.clear();
   bk->type_ids.clear();
+  bk->frames.clear();
+  bk->frame = 0;
 
   lldb::SBEvent event;
   lldb::SBListener listener = bk->debugger.GetListener();
@@ -168,12 +178,40 @@ void bk_kill(bk_t* bk) {
   bk->state = bk->target.IsValid() ? BK_STATE_LOADED : BK_STATE_IDLE;
 }
 
+static lldb::SBThread bk_stop_thread(bk_t* bk) {
+  lldb::SBThread thread = bk->process.GetSelectedThread();
+  if (!thread.IsValid()) {
+    thread = bk->process.GetThreadAtIndex(0);
+  }
+  return thread;
+}
+
 bool bk_next(bk_t* bk) {
   if (bk->state != BK_STATE_STOPPED) return false;
 
-  lldb::SBThread thread = bk->process.GetSelectedThread();
+  lldb::SBThread thread = bk_stop_thread(bk);
   if (!thread.IsValid()) return false;
   thread.StepOver();
+  bk->state = BK_STATE_RUNNING;
+  return true;
+}
+
+bool bk_step_in(bk_t* bk) {
+  if (bk->state != BK_STATE_STOPPED) return false;
+
+  lldb::SBThread thread = bk_stop_thread(bk);
+  if (!thread.IsValid()) return false;
+  thread.StepInto();
+  bk->state = BK_STATE_RUNNING;
+  return true;
+}
+
+bool bk_step_out(bk_t* bk) {
+  if (bk->state != BK_STATE_STOPPED) return false;
+
+  lldb::SBThread thread = bk_stop_thread(bk);
+  if (!thread.IsValid()) return false;
+  thread.StepOut();
   bk->state = BK_STATE_RUNNING;
   return true;
 }
@@ -187,20 +225,25 @@ bool bk_continue(bk_t* bk) {
   return true;
 }
 
+bool bk_pause(bk_t* bk) {
+  if (bk->state != BK_STATE_RUNNING) return false;
+  if (!bk->process.IsValid()) return false;
+
+  bk->process.SendAsyncInterrupt();
+  return true;
+}
+
 bk_state_t bk_state(bk_t* bk) {
   return bk->state;
 }
 
 static lldb::SBFrame bk_stop_frame(bk_t* bk) {
-  lldb::SBThread thread = bk->process.GetSelectedThread();
-  if (!thread.IsValid()) {
-    thread = bk->process.GetThreadAtIndex(0);
-  }
+  lldb::SBThread thread = bk_stop_thread(bk);
   if (!thread.IsValid()) return lldb::SBFrame();
-  return thread.GetFrameAtIndex(0);
+  return thread.GetFrameAtIndex(bk->frame);
 }
 
-static void bk_refresh_stop(bk_t* bk) {
+static void bk_refresh_frame(bk_t* bk) {
   bk->stop_file.clear();
   bk->stop_line = 0;
   bk->vals.clear();
@@ -228,6 +271,37 @@ static void bk_refresh_stop(bk_t* bk) {
   }
 }
 
+static void bk_refresh_stop(bk_t* bk) {
+  bk->frames.clear();
+  bk->frame = 0;
+
+  lldb::SBThread thread = bk_stop_thread(bk);
+  if (thread.IsValid()) {
+    uint32_t num_frames = thread.GetNumFrames();
+    for (uint32_t it = 0; it < num_frames; it++) {
+      lldb::SBFrame frame = thread.GetFrameAtIndex(it);
+      if (!frame.IsValid()) continue;
+
+      bk_frame_entry_t entry;
+      const char* function = frame.GetDisplayFunctionName();
+      entry.function = function ? function : "";
+      entry.line = 0;
+
+      lldb::SBLineEntry line_entry = frame.GetLineEntry();
+      if (line_entry.IsValid()) {
+        char path [4096] = {};
+        if (line_entry.GetFileSpec().GetPath(path, sizeof(path))) {
+          entry.file = path;
+        }
+        entry.line = line_entry.GetLine();
+      }
+      bk->frames.push_back(entry);
+    }
+  }
+
+  bk_refresh_frame(bk);
+}
+
 bool bk_poll(bk_t* bk) {
   if (!bk->process.IsValid()) return false;
 
@@ -247,6 +321,7 @@ bool bk_poll(bk_t* bk) {
       } break;
       case lldb::eStateStopped: {
         if (lldb::SBProcess::GetRestartedFromEvent(event)) break;
+        if (bk->process.GetState() != lldb::eStateStopped) break;
         bk->state = BK_STATE_STOPPED;
         bk_refresh_stop(bk);
         stopped = true;
@@ -268,6 +343,41 @@ const char* bk_stop_file(bk_t* bk) {
 
 uint32_t bk_stop_line(bk_t* bk) {
   return bk->stop_line;
+}
+
+uint32_t bk_num_frames(bk_t* bk) {
+  return (uint32_t)bk->frames.size();
+}
+
+const char* bk_frame_function(bk_t* bk, uint32_t index) {
+  if (index >= bk->frames.size()) return "";
+  return bk->frames[index].function.c_str();
+}
+
+const char* bk_frame_file(bk_t* bk, uint32_t index) {
+  if (index >= bk->frames.size()) return "";
+  return bk->frames[index].file.c_str();
+}
+
+uint32_t bk_frame_line(bk_t* bk, uint32_t index) {
+  if (index >= bk->frames.size()) return 0;
+  return bk->frames[index].line;
+}
+
+uint32_t bk_frame_selected(bk_t* bk) {
+  return bk->frame;
+}
+
+bool bk_frame_select(bk_t* bk, uint32_t index) {
+  if (bk->state != BK_STATE_STOPPED) return false;
+  if (index >= bk->frames.size()) return false;
+
+  lldb::SBThread thread = bk_stop_thread(bk);
+  if (!thread.IsValid()) return false;
+  thread.SetSelectedFrame(index);
+  bk->frame = index;
+  bk_refresh_frame(bk);
+  return true;
 }
 
 uint32_t bk_num_locals(bk_t* bk) {

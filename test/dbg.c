@@ -304,6 +304,8 @@ UTEST_F(dbg, tab_cycles_panels) {
   dbg_apply(&dbg, (act_t) { .kind = ACT_PANEL_NEXT });
   EXPECT_EQ((u32)DBG_PANEL_WATCHES, (u32)dbg.panel);
   dbg_apply(&dbg, (act_t) { .kind = ACT_PANEL_NEXT });
+  EXPECT_EQ((u32)DBG_PANEL_STACK, (u32)dbg.panel);
+  dbg_apply(&dbg, (act_t) { .kind = ACT_PANEL_NEXT });
   EXPECT_EQ((u32)DBG_PANEL_BREAKPOINTS, (u32)dbg.panel);
   dbg_apply(&dbg, (act_t) { .kind = ACT_PANEL_NEXT });
   EXPECT_EQ((u32)DBG_PANEL_SOURCE, (u32)dbg.panel);
@@ -347,7 +349,7 @@ UTEST_F(dbg, breakpoints_panel_confirm_toggles_active) {
 
   in_t in = sp_zero;
   in_init(&in);
-  feed_keys(&ur, &dbg, &in, "bjb<tab><tab><tab>");
+  feed_keys(&ur, &dbg, &in, "bjb<tab><tab><tab><tab>");
   ASSERT_EQ(sp_da_size(dbg.breakpoints), (u64)2);
   EXPECT_EQ((u32)DBG_PANEL_BREAKPOINTS, (u32)dbg.panel);
 
@@ -366,7 +368,7 @@ UTEST_F(dbg, bp_cursor_clamps_when_breakpoint_removed) {
 
   in_t in = sp_zero;
   in_init(&in);
-  feed_keys(&ur, &dbg, &in, "bjb<tab><tab><tab>j");
+  feed_keys(&ur, &dbg, &in, "bjb<tab><tab><tab><tab>j");
   EXPECT_EQ(dbg.bp_cursor, 1u);
 
   // Source cursor sits on line 2; toggling there removes the second bp.
@@ -1557,6 +1559,218 @@ UTEST_F(dbg, lldb_expand_and_viz_key_by_identity) {
   EXPECT_EQ(dbg.watches[index + 2].id, len);
 
   bk_free(dbg.bk);
+}
+
+#define DBG_TEST_MAX_STEPS 8
+#define DBG_TEST_MAX_FRAMES 4
+#define DBG_TEST_MAX_STEP_WATCHES 4
+
+typedef struct {
+  act_t act;
+  bk_state_t wait;
+  u32 sleep_ms;
+} dbg_step_t;
+
+typedef struct {
+  const c8* name;
+  const c8* value;
+} dbg_step_watch_t;
+
+typedef struct {
+  bk_state_t state;
+  u32 line;
+  u32 frame_active;
+  u32 min_frames;
+  const c8* frames [DBG_TEST_MAX_FRAMES];
+  dbg_step_watch_t watches [DBG_TEST_MAX_STEP_WATCHES];
+} dbg_step_expect_t;
+
+typedef struct {
+  const c8* args;
+  u32 bp_line;
+  dbg_step_t steps [DBG_TEST_MAX_STEPS];
+  dbg_step_expect_t expect;
+} dbg_step_test_t;
+
+void run_dbg_step_test(s32* utest_result, dbg_step_test_t t) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
+  dbg.binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
+  if (t.args) {
+    dbg.args = sp_cstr_as_str(t.args);
+  }
+
+  dbg_open_path(&dbg, sp_str_lit(DBG_TEST_FIXTURE_SRC));
+  if (t.bp_line) {
+    dbg_toggle_breakpoint(&dbg, dbg.active_file, t.bp_line);
+  }
+
+  sp_carr_for(t.steps, it) {
+    dbg_step_t* step = &t.steps[it];
+    if (step->act.kind == ACT_NONE && !step->wait && !step->sleep_ms) break;
+    if (step->sleep_ms) {
+      sp_os_sleep_ms(step->sleep_ms);
+    }
+    if (step->act.kind != ACT_NONE) {
+      dbg_apply(&dbg, step->act);
+    }
+    if (step->wait) {
+      ASSERT_TRUE(poll_until(&dbg, step->wait));
+    }
+  }
+
+  ASSERT_NE(dbg.bk, SP_NULLPTR);
+  EXPECT_EQ_MSG((u32)t.expect.state, (u32)bk_state(dbg.bk), "state");
+  if (t.expect.line) {
+    EXPECT_EQ_MSG(t.expect.line, dbg.current_line, "current line");
+  }
+  EXPECT_EQ_MSG(t.expect.frame_active, dbg.frame_active, "active frame");
+  if (t.expect.min_frames) {
+    EXPECT_GE_MSG((u32)sp_da_size(dbg.frames), t.expect.min_frames, "frame count");
+  }
+
+  sp_carr_for(t.expect.frames, ft) {
+    if (!t.expect.frames[ft]) break;
+    ASSERT_LT((u64)ft, sp_da_size(dbg.frames));
+    EXPECT_STREQ(t.expect.frames[ft], sp_str_to_cstr(tc.mem, dbg.frames[ft].function));
+  }
+
+  sp_carr_for(t.expect.watches, wt) {
+    if (!t.expect.watches[wt].name) break;
+    dbg_watch_t* watch = find_watch(&dbg, t.expect.watches[wt].name);
+    ASSERT_NE(watch, SP_NULLPTR);
+    EXPECT_STREQ(t.expect.watches[wt].value, sp_str_to_cstr(tc.mem, watch->value));
+  }
+
+  bk_free(dbg.bk);
+}
+
+UTEST_F(dbg, lldb_step_in_enters_callee) {
+  run_dbg_step_test(&ur, (dbg_step_test_t) {
+    .bp_line = DBG_FIXTURE_BP_LINE,
+    .steps = {
+      { .act = { .kind = ACT_RUN }, .wait = BK_STATE_STOPPED },
+      { .act = { .kind = ACT_STEP_IN }, .wait = BK_STATE_STOPPED },
+    },
+    .expect = {
+      .state = BK_STATE_STOPPED,
+      .line = 19,
+      .min_frames = 2,
+      .frames = { "add", "main" },
+      .watches = { { "a", "3" }, { "b", "4" } },
+    },
+  });
+}
+
+UTEST_F(dbg, lldb_step_out_returns_to_caller) {
+  run_dbg_step_test(&ur, (dbg_step_test_t) {
+    .bp_line = DBG_FIXTURE_BP_LINE,
+    .steps = {
+      { .act = { .kind = ACT_RUN }, .wait = BK_STATE_STOPPED },
+      { .act = { .kind = ACT_STEP_IN }, .wait = BK_STATE_STOPPED },
+      { .act = { .kind = ACT_STEP_OUT }, .wait = BK_STATE_STOPPED },
+    },
+    .expect = {
+      .state = BK_STATE_STOPPED,
+      .line = DBG_FIXTURE_BP_LINE,
+      .min_frames = 1,
+      .frames = { "main" },
+      .watches = { { "x", "3" }, { "y", "4" } },
+    },
+  });
+}
+
+UTEST_F(dbg, lldb_frame_select_shows_caller_locals) {
+  run_dbg_step_test(&ur, (dbg_step_test_t) {
+    .bp_line = DBG_FIXTURE_BP_LINE,
+    .steps = {
+      { .act = { .kind = ACT_RUN }, .wait = BK_STATE_STOPPED },
+      { .act = { .kind = ACT_STEP_IN }, .wait = BK_STATE_STOPPED },
+      { .act = { .kind = ACT_FRAME_SELECT, .frame = { .index = 1 } } },
+    },
+    .expect = {
+      .state = BK_STATE_STOPPED,
+      .line = DBG_FIXTURE_BP_LINE,
+      .frame_active = 1,
+      .min_frames = 2,
+      .frames = { "add", "main" },
+      .watches = { { "x", "3" }, { "y", "4" } },
+    },
+  });
+}
+
+UTEST_F(dbg, lldb_pause_stops_running_process) {
+  run_dbg_step_test(&ur, (dbg_step_test_t) {
+    .args = "spin",
+    .steps = {
+      { .act = { .kind = ACT_RUN } },
+      { .act = { .kind = ACT_PAUSE }, .wait = BK_STATE_STOPPED, .sleep_ms = 200 },
+    },
+    .expect = {
+      .state = BK_STATE_STOPPED,
+      .min_frames = 1,
+      .frames = { "main" },
+    },
+  });
+}
+
+UTEST_F(dbg, lldb_stop_resets_active_frame) {
+  run_dbg_step_test(&ur, (dbg_step_test_t) {
+    .bp_line = DBG_FIXTURE_BP_LINE,
+    .steps = {
+      { .act = { .kind = ACT_RUN }, .wait = BK_STATE_STOPPED },
+      { .act = { .kind = ACT_STEP_IN }, .wait = BK_STATE_STOPPED },
+      { .act = { .kind = ACT_FRAME_SELECT, .frame = { .index = 1 } } },
+      { .act = { .kind = ACT_NEXT }, .wait = BK_STATE_STOPPED },
+    },
+    .expect = {
+      .state = BK_STATE_STOPPED,
+      .min_frames = 1,
+    },
+  });
+}
+
+UTEST_F(dbg, frame_actions_without_backend_are_harmless) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
+
+  dbg_apply(&dbg, (act_t) { .kind = ACT_STEP_IN });
+  dbg_apply(&dbg, (act_t) { .kind = ACT_STEP_OUT });
+  dbg_apply(&dbg, (act_t) { .kind = ACT_PAUSE });
+  dbg_apply(&dbg, (act_t) { .kind = ACT_FRAME_SELECT, .frame = { .index = 3 } });
+
+  EXPECT_EQ(dbg.bk, SP_NULLPTR);
+  EXPECT_EQ(sp_da_size(dbg.frames), 0u);
+  EXPECT_EQ(dbg.frame_active, 0u);
+}
+
+UTEST_F(dbg, stack_panel_cursor_moves_and_clamps) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+  dbg_demo(&dbg);
+
+  sp_for(it, 3) {
+    dbg_frame_t frame = {
+      .function = sp_str_lit("fn"),
+      .file = sp_str_lit("f.c"),
+      .line = (u32)it + 1,
+    };
+    sp_da_push(dbg.frames, frame);
+  }
+
+  dbg.panel = DBG_PANEL_STACK;
+  dbg_apply(&dbg, (act_t) { .kind = ACT_CURSOR_MOVE, .move = { .dy = 1 } });
+  EXPECT_EQ(dbg.frame_cursor, 1u);
+  dbg_apply(&dbg, (act_t) { .kind = ACT_CURSOR_BOTTOM });
+  EXPECT_EQ(dbg.frame_cursor, 2u);
+  dbg_apply(&dbg, (act_t) { .kind = ACT_CURSOR_MOVE, .move = { .dy = 1 } });
+  EXPECT_EQ(dbg.frame_cursor, 2u);
+  dbg_apply(&dbg, (act_t) { .kind = ACT_CURSOR_TOP });
+  EXPECT_EQ(dbg.frame_cursor, 0u);
+  dbg_apply(&dbg, (act_t) { .kind = ACT_CURSOR_MOVE, .move = { .dy = -1 } });
+  EXPECT_EQ(dbg.frame_cursor, 0u);
 }
 
 UTEST_F(dbg, picker_entries_carry_file_payload) {
