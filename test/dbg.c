@@ -897,6 +897,7 @@ UTEST_F(dbg, lldb_run_stops_at_breakpoint_with_locals) {
   dbg_toggle_breakpoint(&dbg, file, DBG_FIXTURE_BP_LINE);
 
   dbg_apply(&dbg, (act_t) { .kind = ACT_RUN });
+  dbg_poll(&dbg);
   ASSERT_NE(dbg.bk, SP_NULLPTR);
   ASSERT_TRUE(poll_until(&dbg, BK_STATE_STOPPED));
 
@@ -1050,6 +1051,7 @@ UTEST_F(dbg, lldb_run_reruns_while_stopped) {
   ASSERT_TRUE(poll_until(&dbg, BK_STATE_STOPPED));
 
   dbg_apply(&dbg, (act_t) { .kind = ACT_RUN });
+  dbg_poll(&dbg);
   EXPECT_EQ(bk_state(dbg.bk), BK_STATE_RUNNING);
   ASSERT_TRUE(poll_until(&dbg, BK_STATE_STOPPED));
   EXPECT_EQ(dbg.current_line, (u32)DBG_FIXTURE_BP_LINE);
@@ -1084,6 +1086,7 @@ UTEST_F(dbg, lldb_run_without_breakpoints_exits) {
   dbg.binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
 
   dbg_apply(&dbg, (act_t) { .kind = ACT_RUN });
+  dbg_poll(&dbg);
   ASSERT_NE(dbg.bk, SP_NULLPTR);
   ASSERT_TRUE(poll_until(&dbg, BK_STATE_EXITED));
 
@@ -1614,6 +1617,7 @@ void run_dbg_step_test(s32* utest_result, dbg_step_test_t t) {
     }
     if (step->act.kind != ACT_NONE) {
       dbg_apply(&dbg, step->act);
+      dbg_poll(&dbg);
     }
     if (step->wait) {
       ASSERT_TRUE(poll_until(&dbg, step->wait));

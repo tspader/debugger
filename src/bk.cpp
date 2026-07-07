@@ -149,14 +149,19 @@ uint32_t bk_bp_hits(bk_t* bk, uint32_t id) {
   return bp.GetHitCount();
 }
 
-bool bk_launch(bk_t* bk, const char** argv) {
+bool bk_launch(bk_t* bk, const char** argv, const char* cwd) {
   if (!bk->target.IsValid()) return false;
   if (bk->state == BK_STATE_RUNNING || bk->state == BK_STATE_STOPPED) return false;
 
-  bk->process = bk->target.LaunchSimple(argv, nullptr, nullptr);
+  bk->process = bk->target.LaunchSimple(argv, nullptr, cwd);
   if (!bk->process.IsValid()) return false;
   bk->state = BK_STATE_RUNNING;
   return true;
+}
+
+int32_t bk_exit_code(bk_t* bk) {
+  if (!bk->process.IsValid()) return 0;
+  return bk->process.GetExitStatus();
 }
 
 void bk_kill(bk_t* bk) {

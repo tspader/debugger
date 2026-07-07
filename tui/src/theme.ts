@@ -15,6 +15,7 @@ export const theme = {
   },
   accent: "#63a088",
   danger: "#e06c75",
+  success: "#7fd88f",
   bar: "#2e2e2e",
   current: {
     arrow: "#e5c07b",

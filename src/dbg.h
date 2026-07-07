@@ -108,6 +108,14 @@ typedef struct {
   sp_da(c8) text;
 } dbg_edit_t;
 
+typedef enum {
+  DBG_RUN_IDLE,
+  DBG_RUN_LAUNCHING,
+  DBG_RUN_RUNNING,
+  DBG_RUN_STOPPED,
+  DBG_RUN_EXITED,
+} dbg_run_state_t;
+
 typedef struct {
   sp_mem_t mem;
   sp_intern_t* intern;
@@ -136,6 +144,7 @@ typedef struct {
   sp_da(sp_str_t) paths;
   sp_str_ht(dbg_preview_t) previews;
   bk_t* bk;
+  bool pending_run;
   sp_str_t loaded_binary;
   sp_str_t args;
   dbg_edit_t edit;
@@ -166,6 +175,7 @@ void              dbg_toggle_breakpoint(dbg_t* dbg, u32 file, u32 line);
 void              dbg_breakpoint_set_active(dbg_t* dbg, u32 index, bool active);
 void              dbg_run(dbg_t* dbg);
 void              dbg_poll(dbg_t* dbg);
+dbg_run_state_t   dbg_run_state(dbg_t* dbg);
 void              dbg_frame_select(dbg_t* dbg, u32 index);
 void              dbg_apply(dbg_t* dbg, act_t action);
 void              dbg_open_file(dbg_t* dbg, u32 file);

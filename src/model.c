@@ -783,7 +783,7 @@ void dbg_breakpoint_set_active(dbg_t* dbg, u32 index, bool active) {
   }
 }
 
-void dbg_run(dbg_t* dbg) {
+static void dbg_launch(dbg_t* dbg) {
   if (!dbg->bk) {
     dbg->bk = bk_new();
     if (!dbg->bk) {
@@ -831,7 +831,8 @@ void dbg_run(dbg_t* dbg) {
   }
   argv[num_args] = SP_NULLPTR;
 
-  bool launched = bk_launch(dbg->bk, argv);
+  const c8* cwd = sp_str_empty(dbg->root) ? SP_NULLPTR : sp_str_to_cstr(scratch, dbg->root);
+  bool launched = bk_launch(dbg->bk, argv, cwd);
   sp_mem_end_scratch(marker);
 
   if (!launched) {
@@ -842,6 +843,23 @@ void dbg_run(dbg_t* dbg) {
   dbg_watch_reset(dbg);
   dbg_frames_reset(dbg);
   series_clear(dbg->series);
+}
+
+void dbg_run(dbg_t* dbg) {
+  dbg->pending_run = true;
+}
+
+dbg_run_state_t dbg_run_state(dbg_t* dbg) {
+  if (dbg->pending_run) return DBG_RUN_LAUNCHING;
+  if (!dbg->bk) return DBG_RUN_IDLE;
+  switch (bk_state(dbg->bk)) {
+    case BK_STATE_IDLE:    return DBG_RUN_IDLE;
+    case BK_STATE_LOADED:  return DBG_RUN_IDLE;
+    case BK_STATE_RUNNING: return DBG_RUN_RUNNING;
+    case BK_STATE_STOPPED: return DBG_RUN_STOPPED;
+    case BK_STATE_EXITED:  return DBG_RUN_EXITED;
+  }
+  return DBG_RUN_IDLE;
 }
 
 void dbg_viz_load(dbg_t* dbg, sp_str_t dir) {
@@ -1299,6 +1317,10 @@ static void dbg_on_stop(dbg_t* dbg) {
 }
 
 void dbg_poll(dbg_t* dbg) {
+  if (dbg->pending_run) {
+    dbg->pending_run = false;
+    dbg_launch(dbg);
+  }
   if (!dbg->bk) return;
 
   bk_state_t before = bk_state(dbg->bk);

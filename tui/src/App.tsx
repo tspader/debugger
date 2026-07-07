@@ -3,7 +3,7 @@ import { createStore, reconcile } from "solid-js/store"
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
 import { TextAttributes } from "@opentui/core"
 import type { BoxRenderable, LineNumberRenderable, ScrollBoxRenderable, KeyEvent } from "@opentui/core"
-import { Dbg, EditTarget, Panel, type Snapshot } from "./ffi"
+import { Dbg, EditTarget, Panel, RunState, type Snapshot } from "./ffi"
 import { translateKey } from "./keys"
 import { theme, syntaxStyle } from "./theme"
 
@@ -246,7 +246,7 @@ function Sidebar(props: {
   watchRowsRef: (r: BoxRenderable) => void
 }) {
   const dimensions = useTerminalDimensions()
-  const width = () => Math.min(48, Math.floor(dimensions().width * 0.34))
+  const width = () => Math.floor(dimensions().width * 0.34)
 
   return (
     <box
@@ -302,10 +302,10 @@ function Watches(props: { state: Snapshot; rowsRef: (r: BoxRenderable) => void }
     <box flexDirection="column" flexGrow={3} flexBasis={0} overflow="hidden">
       <PanelHeader title="Watch" focused={focused()} />
       <box height={1} flexDirection="row" flexShrink={0} paddingLeft={2}>
-        <box width="34%" marginRight={1}>
+        <box width="34%" flexShrink={0} marginRight={1}>
           <text fg={theme.fg.muted}>Name</text>
         </box>
-        <box width="26%" marginRight={1}>
+        <box width="26%" flexShrink={0} marginRight={1}>
           <text fg={theme.fg.muted}>Type</text>
         </box>
         <text fg={theme.fg.muted}>Value</text>
@@ -328,12 +328,12 @@ function Watches(props: { state: Snapshot; rowsRef: (r: BoxRenderable) => void }
                 paddingLeft={2}
                 backgroundColor={selected() ? theme.bg.element : undefined}
               >
-                <box width="34%" overflow="hidden" marginRight={1}>
+                <box width="34%" flexShrink={0} overflow="hidden" marginRight={1}>
                   <text fg={theme.fg.primary}>
                     {`${"  ".repeat(row.depth)}${marker()} ${row.name}`}
                   </text>
                 </box>
-                <box width="26%" overflow="hidden" marginRight={1}>
+                <box width="26%" flexShrink={0} overflow="hidden" marginRight={1}>
                   <text fg={theme.fg.muted}>{row.type}</text>
                 </box>
                 <box flexGrow={1} overflow="hidden">
@@ -448,7 +448,22 @@ function StatusBar(props: { state: Snapshot; display: (path: string) => string }
     const parts = path().split("/")
     return { parent: parts.slice(0, -1).join("/"), leaf: parts.at(-1) ?? "" }
   }
-  const stopped = () => props.state.currentLine > 0
+  const run = () => {
+    switch (props.state.runState) {
+      case RunState.Launching:
+        return { label: "● launching", fg: theme.accent }
+      case RunState.Running:
+        return { label: "● running", fg: theme.success }
+      case RunState.Stopped:
+        return { label: "● paused", fg: theme.current.arrow }
+      case RunState.Exited:
+        return {
+          label: `○ exited (${props.state.exitCode})`,
+          fg: props.state.exitCode === 0 ? theme.fg.muted : theme.danger,
+        }
+    }
+    return undefined
+  }
 
   return (
     <box height={1} flexDirection="row" backgroundColor={theme.bg.panel} flexShrink={0} paddingLeft={1} paddingRight={1}>
@@ -463,8 +478,8 @@ function StatusBar(props: { state: Snapshot; display: (path: string) => string }
         </text>
       </Show>
       <box flexGrow={1} />
-      <Show when={stopped()}>
-        <text fg={theme.current.arrow}>{"● paused  "}</text>
+      <Show when={run()}>
+        {(r) => <text fg={r().fg}>{`${r().label}  `}</text>}
       </Show>
       <text fg={theme.fg.muted}>
         {`Ln ${props.state.cursorLine + 1}, Col ${props.state.cursorCol + 1}`}

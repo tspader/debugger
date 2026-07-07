@@ -39,12 +39,32 @@ ffi_t* ffi_new(const c8* root, const c8* state) {
     ffi->dbg.root = sp_str_copy(mem, sp_cstr_as_str(root));
   }
 
+  sp_mem_arena_marker_t marker = sp_mem_begin_scratch();
+  sp_str_t config_path = sp_fs_get_config_path(sp_mem_get_scratch());
+  if (!sp_str_empty(config_path)) {
+    dbg_viz_load(&ffi->dbg, sp_fs_join_path(sp_mem_get_scratch(), config_path, sp_str_lit("debugger/visualizers")));
+  }
+  sp_mem_end_scratch(marker);
+
   sp_str_t state_path = (state && state[0])
     ? sp_str_copy(mem, sp_cstr_as_str(state))
     : proj_default_path(mem);
   proj_attach(&ffi->dbg, state_path);
   proj_scan(&ffi->dbg);
   return ffi;
+}
+
+void ffi_viz_load(ffi_t* ffi, const c8* dir) {
+  dbg_viz_load(&ffi->dbg, sp_cstr_as_str(dir));
+}
+
+u32 ffi_run_state(ffi_t* ffi) {
+  return (u32)dbg_run_state(&ffi->dbg);
+}
+
+s32 ffi_exit_code(ffi_t* ffi) {
+  if (!ffi->dbg.bk) return 0;
+  return bk_exit_code(ffi->dbg.bk);
 }
 
 void ffi_key(ffi_t* ffi, u32 code, bool ctrl, bool alt) {

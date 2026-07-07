@@ -14,6 +14,7 @@ typedef struct ffi_t ffi_t;
 
 // state is the project state file; empty/NULL picks the default user path.
 ffi_t*    ffi_new(const c8* root, const c8* state);
+void      ffi_viz_load(ffi_t* ffi, const c8* dir);
 void      ffi_key(ffi_t* ffi, u32 code, bool ctrl, bool alt);
 bool      ffi_keys(ffi_t* ffi, const c8* script);
 void      ffi_poll(ffi_t* ffi);
@@ -76,6 +77,8 @@ const c8* ffi_binary(ffi_t* ffi);
 const c8* ffi_args(ffi_t* ffi);
 u32       ffi_current_file(ffi_t* ffi);
 u32       ffi_current_line(ffi_t* ffi);
+u32       ffi_run_state(ffi_t* ffi);
+s32       ffi_exit_code(ffi_t* ffi);
 
 u32       ffi_num_projects(ffi_t* ffi);
 const c8* ffi_project(ffi_t* ffi, u32 index);

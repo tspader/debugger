@@ -1,5 +1,5 @@
 import { dlopen, FFIType, type Pointer } from "bun:ffi"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 // Mirrors in_key_code_t in src/input.h.
 export const Key = {
@@ -26,6 +26,15 @@ export const EditTarget = {
   Watch: 1,
 } as const
 
+// Mirrors dbg_run_state_t in src/dbg.h.
+export const RunState = {
+  Idle: 0,
+  Launching: 1,
+  Running: 2,
+  Stopped: 3,
+  Exited: 4,
+} as const
+
 const TRIPLES: Record<string, string> = { x64: "x86_64-linux-gnu", arm64: "aarch64-linux-gnu" }
 
 function libPath(): string {
@@ -39,6 +48,9 @@ function libPath(): string {
 // side's arena. Switching a return to FFIType.ptr for perf would break that.
 const lib = dlopen(libPath(), {
   ffi_new: { args: [FFIType.cstring, FFIType.cstring], returns: FFIType.ptr },
+  ffi_viz_load: { args: [FFIType.ptr, FFIType.cstring], returns: FFIType.void },
+  ffi_run_state: { args: [FFIType.ptr], returns: FFIType.u32 },
+  ffi_exit_code: { args: [FFIType.ptr], returns: FFIType.i32 },
   ffi_key: { args: [FFIType.ptr, FFIType.u32, FFIType.bool, FFIType.bool], returns: FFIType.void },
   ffi_keys: { args: [FFIType.ptr, FFIType.cstring], returns: FFIType.bool },
   ffi_poll: { args: [FFIType.ptr], returns: FFIType.void },
@@ -140,6 +152,8 @@ export interface Snapshot {
   args: string
   currentFile: number
   currentLine: number // 1-based, 0 = none
+  runState: number
+  exitCode: number
   projects: string[]
 }
 
@@ -150,6 +164,7 @@ export class Dbg {
     const handle = lib.ffi_new(cstr(root), cstr(state))
     if (!handle) throw new Error("ffi_new failed")
     this.handle = handle
+    lib.ffi_viz_load(handle, cstr(join(dirname(libPath()), "..", "viz")))
   }
 
   key(code: number, ctrl = false, alt = false) {
@@ -270,6 +285,8 @@ export class Dbg {
       args: lib.ffi_args(h).toString(),
       currentFile: lib.ffi_current_file(h),
       currentLine: lib.ffi_current_line(h),
+      runState: lib.ffi_run_state(h),
+      exitCode: lib.ffi_exit_code(h),
       projects,
     }
   }
