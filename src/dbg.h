@@ -64,6 +64,40 @@ typedef struct {
   sp_hash_t hash;
 } dbg_proj_t;
 
+// A filesystem scan runs on its own thread with its own heap; discovered
+// paths cross to the main thread through the mutex-guarded queue and are
+// drained into the index each poll. The heap outlives the thread until the
+// final drain so queued strings stay valid.
+typedef struct {
+  sp_thread_t thread;
+  sp_mutex_t mutex;
+  sp_mem_heap_t* heap;
+  sp_mem_t mem;
+  sp_da(sp_str_t) queue;
+  sp_atomic_s32_t cancel;
+  sp_atomic_s32_t done;
+  bool running;
+  bool joined;
+  bool binaries;
+  sp_str_t root;
+  sp_str_t real_root;
+} dbg_scan_job_t;
+
+typedef enum {
+  DBG_INDEX_EMPTY,
+  DBG_INDEX_BUILDING,
+  DBG_INDEX_READY,
+} dbg_index_state_t;
+
+// The pickers match against these in-memory indexes; builds happen in the
+// background (warmed at startup) so opening a picker is just a filter pass.
+typedef struct {
+  dbg_index_state_t state;
+  sp_str_t root;
+  sp_da(sp_str_t) paths;
+  dbg_scan_job_t job;
+} dbg_index_t;
+
 typedef struct {
   hl_source_t hl;
   bool ok;
@@ -141,7 +175,9 @@ typedef struct {
   pick_t pick;
   sp_str_t binary;
   sp_str_t root;
-  sp_da(sp_str_t) paths;
+  dbg_index_t index [2];
+  // Which index the open pick streams from: -1 none, 0 paths, 1 binaries.
+  s32 pick_scan;
   sp_str_ht(dbg_preview_t) previews;
   bk_t* bk;
   bool pending_run;
@@ -189,6 +225,8 @@ void              dbg_watch_set_viz(dbg_t* dbg, wid_t id, sp_str_t viz);
 sp_str_t          dbg_watch_viz(dbg_t* dbg, wid_t id);
 void              dbg_pick_vizs(dbg_t* dbg);
 void              dbg_scan(dbg_t* dbg, bool binaries);
+void              dbg_scan_finish(dbg_t* dbg);
+void              dbg_index_start(dbg_t* dbg);
 hl_source_t*      dbg_preview_path(dbg_t* dbg, sp_str_t path);
 sp_str_t          dbg_display_path(dbg_t* dbg, sp_str_t path);
 u32               dbg_line_len(dbg_t* dbg, u32 line);

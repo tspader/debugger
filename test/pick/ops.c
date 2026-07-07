@@ -66,6 +66,8 @@ void run_pick_test(s32* utest_result, pick_test_t t) {
         pick_close(&pick);
       } break;
     }
+    // Adds are deferred; the app refreshes once per frame, so mirror that.
+    pick_refresh(&pick);
   }
 
   EXPECT_EQ(t.expect.open, pick.open);
@@ -328,6 +330,38 @@ UTEST_F(pick, equal_scores_keep_insertion_order) {
       .open = true,
       .matches = { "ab1", "ab2", "ab3" },
       .selected = "ab3",
+    },
+  });
+}
+
+UTEST_F(pick, streamed_add_preserves_selection) {
+  run_pick_test(&ur, (pick_test_t) {
+    .ops = {
+      { PICK_OP_OPEN },
+      { PICK_OP_ADD, "a" },
+      { PICK_OP_ADD, "b" },
+      { PICK_OP_PREV },
+      { PICK_OP_ADD, "c" },
+    },
+    .expect = {
+      .open = true,
+      .matches = { "a", "b", "c" },
+      .selected = "a",
+    },
+  });
+}
+
+UTEST_F(pick, streamed_add_follows_best_from_bottom) {
+  run_pick_test(&ur, (pick_test_t) {
+    .ops = {
+      { PICK_OP_OPEN },
+      { PICK_OP_ADD, "aa" },
+      { PICK_OP_ADD, "b" },
+    },
+    .expect = {
+      .open = true,
+      .matches = { "aa", "b" },
+      .selected = "b",
     },
   });
 }

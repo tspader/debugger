@@ -65,6 +65,7 @@ static void pick_filter(pick_t* pick) {
   sp_da_sort(pick->matches, pick_match_compare);
   u64 num_matches = sp_da_size(pick->matches);
   pick->cursor = num_matches ? (u32)num_matches - 1 : 0;
+  pick->dirty = false;
 }
 
 void pick_open(pick_t* pick) {
@@ -72,13 +73,38 @@ void pick_open(pick_t* pick) {
   sp_da_clear(pick->matches);
   pick->query_len = 0;
   pick->cursor = 0;
+  pick->dirty = false;
   pick->open = true;
 }
 
+// Adds are deferred: entries pile up dirty and one pick_refresh folds them
+// in, so bulk population costs one filter pass instead of one per entry.
 void pick_add(pick_t* pick, pick_entry_t entry) {
   if (!pick->open) return;
   sp_da_push(pick->entries, entry);
+  pick->dirty = true;
+}
+
+void pick_refresh(pick_t* pick) {
+  if (!pick->open) return;
+  if (!pick->dirty) return;
+
+  // A cursor at the bottom keeps following the best match; anywhere else it
+  // stays on the same entry as new matches stream in around it.
+  u64 num_matches = sp_da_size(pick->matches);
+  bool bottom = !num_matches || pick->cursor == num_matches - 1;
+  u32 entry = bottom ? 0 : pick->matches[pick->cursor].entry;
+
   pick_filter(pick);
+
+  if (!bottom) {
+    sp_da_for(pick->matches, it) {
+      if (pick->matches[it].entry == entry) {
+        pick->cursor = (u32)it;
+        break;
+      }
+    }
+  }
 }
 
 void pick_close(pick_t* pick) {
@@ -86,6 +112,7 @@ void pick_close(pick_t* pick) {
   sp_da_clear(pick->matches);
   pick->query_len = 0;
   pick->cursor = 0;
+  pick->dirty = false;
   pick->open = false;
 }
 

@@ -51,6 +51,7 @@ ffi_t* ffi_new(const c8* root, const c8* state) {
     : proj_default_path(mem);
   proj_attach(&ffi->dbg, state_path);
   proj_scan(&ffi->dbg);
+  dbg_index_start(&ffi->dbg);
   return ffi;
 }
 

@@ -129,6 +129,7 @@ s32 run(s32 num_args, const c8** args) {
   }
 
   proj_attach(&app->dbg, proj_default_path(mem));
+  dbg_index_start(&app->dbg);
 
   if (!SDL_CreateWindowAndRenderer("dbg", 1600, 1000, SDL_WINDOW_RESIZABLE, &app->window, &app->renderer.renderer)) {
     sp_log_err("SDL_CreateWindowAndRenderer: {}", sp_fmt_cstr(SDL_GetError()));
@@ -198,6 +199,8 @@ s32 run(s32 num_args, const c8** args) {
       if (script_next(&app->script, &key)) {
         app_feed_key(app, key);
       }
+      // Scripts expect scan results on the next frame's key.
+      dbg_scan_finish(&app->dbg);
     }
 
     dbg_poll(&app->dbg);

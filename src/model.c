@@ -116,7 +116,11 @@ void dbg_init(dbg_t* dbg, sp_mem_t mem, sp_intern_t* intern) {
   dbg->breakpoints = sp_da_new(mem, dbg_breakpoint_t);
   dbg->frames = sp_da_new(mem, dbg_frame_t);
   pick_init(&dbg->pick, mem);
-  dbg->paths = sp_da_new(mem, sp_str_t);
+  sp_for(it, 2) {
+    dbg->index[it].paths = sp_da_new(mem, sp_str_t);
+    sp_mutex_init(&dbg->index[it].job.mutex, SP_MUTEX_PLAIN);
+  }
+  dbg->pick_scan = -1;
   dbg->edit.text = sp_da_new(mem, c8);
   dbg->exprs = sp_da_new(mem, sp_str_t);
   dbg->tops = sp_da_new(mem, dbg_top_t);
@@ -222,49 +226,221 @@ static bool dbg_is_elf(sp_str_t path) {
   return magic[0] == 0x7f && magic[1] == 'E' && magic[2] == 'L' && magic[3] == 'F';
 }
 
-void dbg_scan(dbg_t* dbg, bool binaries) {
-  sp_da_clear(dbg->paths);
+// One stat beats opening the file: only files with an exec bit get the
+// four-byte magic read, which weeds out scripts.
+static bool dbg_is_exec(sp_str_t path) {
+  sp_sys_file_meta_t meta = sp_zero;
+  if (sp_sys_get_path_metadata_s(sp_sys_get_root(0), path, &meta)) return false;
+  return (meta.raw_attrs & 0111) != 0;
+}
 
-  sp_mem_arena_marker_t marker = sp_mem_begin_scratch();
-  sp_mem_t scratch = sp_mem_get_scratch();
+// See through a symlink for the binaries scan, but only when the target
+// stays inside the project: build systems commonly link a stable name
+// (bootstrap, build) to a store path, and the linked spelling is the one
+// worth saving. Returns the kind the entry should be treated as; directories
+// are pushed onto the walk unless the target is already on the stack, which
+// breaks symlink cycles.
+static sp_fs_kind_t dbg_scan_follow(dbg_scan_job_t* job, sp_fs_it_t* it) {
+  c8 buf [SP_PATH_MAX] = sp_zero;
+  s64 len = sp_sys_canonicalize_path_s(it->entry.path, buf, SP_PATH_MAX);
+  if (len <= 0) return SP_FS_KIND_NONE;
 
-  sp_str_t root = sp_str_strip_right(dbg->root, sp_str_lit("/"));
+  sp_str_t real = sp_str(buf, (u32)len);
+  if (real.len <= job->real_root.len) return SP_FS_KIND_NONE;
+  if (!sp_str_starts_with(real, job->real_root)) return SP_FS_KIND_NONE;
+  if (real.data[job->real_root.len] != '/') return SP_FS_KIND_NONE;
 
-  sp_glob_set_t* ignores = sp_glob_set_new(scratch);
+  sp_sys_file_meta_t meta = sp_zero;
+  if (sp_sys_get_path_metadata_s(sp_sys_get_root(0), it->entry.path, &meta)) return SP_FS_KIND_NONE;
+
+  if (meta.kind == SP_FS_KIND_DIR) {
+    sp_da_for(it->stack, jt) {
+      sp_sys_file_meta_t frame = sp_zero;
+      if (sp_sys_get_path_metadata_s(sp_sys_get_root(0), it->stack[jt].path, &frame)) continue;
+      if (frame.id == meta.id && frame.device == meta.device) return SP_FS_KIND_NONE;
+    }
+    sp_fs_it_push(it, it->entry.path);
+    return SP_FS_KIND_NONE;
+  }
+  return meta.kind;
+}
+
+static s32 dbg_scan_thread(void* userdata) {
+  dbg_scan_job_t* job = (dbg_scan_job_t*)userdata;
+  sp_mem_t mem = job->mem;
+  sp_str_t root = job->root;
+
+  sp_glob_set_t* ignores = sp_glob_set_new(mem);
   sp_glob_set_add(ignores, ".git");
-  if (!binaries) {
-    dbg_scan_load_gitignore(scratch, ignores, root);
+  if (!job->binaries) {
+    dbg_scan_load_gitignore(mem, ignores, root);
   }
   sp_glob_set_build(ignores);
 
-  sp_fs_for_recursive(scratch, root, it) {
+  sp_fs_it_t it = sp_fs_it_new_recursive(mem, root);
+  for (; sp_fs_it_valid(&it); sp_fs_it_next(&it)) {
+    if (sp_atomic_s32_get(&job->cancel)) break;
+
     sp_str_t rel = sp_str_sub(it.entry.path, (s32)root.len + 1, (s32)(it.entry.path.len - root.len - 1));
     bool ignored = sp_glob_set_match(ignores, rel) || sp_glob_set_match(ignores, it.entry.name);
 
-    if (it.entry.kind == SP_FS_KIND_DIR) {
+    sp_fs_kind_t kind = it.entry.kind;
+    if (kind == SP_FS_KIND_SYMLINK && job->binaries && !ignored) {
+      kind = dbg_scan_follow(job, &it);
+    }
+
+    if (kind == SP_FS_KIND_DIR) {
       if (ignored) {
         dbg_scan_prune(&it);
       }
       continue;
     }
 
-    if (it.entry.kind != SP_FS_KIND_FILE) continue;
+    if (kind != SP_FS_KIND_FILE) continue;
     if (ignored) continue;
-    if (binaries) {
+    if (job->binaries) {
       if (!sp_str_empty(sp_fs_get_ext(it.entry.name))) continue;
+      if (!dbg_is_exec(it.entry.path)) continue;
       if (!dbg_is_elf(it.entry.path)) continue;
     }
-    sp_da_push(dbg->paths, sp_intern_get_or_insert_str(dbg->intern, rel));
-  }
 
+    sp_mutex_lock(&job->mutex);
+    sp_da_push(job->queue, rel);
+    sp_mutex_unlock(&job->mutex);
+  }
+  sp_fs_it_deinit(&it);
+
+  sp_atomic_s32_set(&job->done, 1);
+  return 0;
+}
+
+static void dbg_scan_join(dbg_scan_job_t* job) {
+  if (job->joined) return;
+  sp_thread_join(&job->thread);
+  job->joined = true;
+}
+
+static void dbg_scan_job_cleanup(dbg_scan_job_t* job) {
+  dbg_scan_join(job);
+  sp_mem_heap_destroy(job->heap);
+  job->heap = SP_NULLPTR;
+  job->queue = SP_NULLPTR;
+  job->running = false;
+}
+
+static dbg_index_t* dbg_index_get(dbg_t* dbg, bool binaries) {
+  return &dbg->index[binaries ? 1 : 0];
+}
+
+static void dbg_index_pick_add(dbg_t* dbg, bool binaries, sp_str_t rel, u32 index) {
+  pick_add(&dbg->pick, (pick_entry_t) {
+    .label = rel,
+    .data = dbg_pick_data(binaries ? DBG_PICK_BINARY : DBG_PICK_PATH, index),
+  });
+}
+
+// Drained paths land in the index (and pick entries when attached), but the
+// visible matches never reshuffle while results trickle in: they fold in on
+// a user action or when the build completes.
+static void dbg_index_drain(dbg_t* dbg, bool binaries) {
+  dbg_index_t* index = dbg_index_get(dbg, binaries);
+  if (index->state != DBG_INDEX_BUILDING) return;
+  dbg_scan_job_t* job = &index->job;
+  bool attached = dbg->pick_scan == (binaries ? 1 : 0);
+
+  // Read done before draining: everything the thread produced is already in
+  // the queue by the time it flips the flag, so a true here means this drain
+  // is the last one.
+  bool done = sp_atomic_s32_get(&job->done) != 0;
+
+  sp_mem_arena_marker_t marker = sp_mem_begin_scratch();
+  sp_da(sp_str_t) drained = sp_da_new(sp_mem_get_scratch(), sp_str_t);
+
+  sp_mutex_lock(&job->mutex);
+  sp_da_for(job->queue, it) {
+    sp_da_push(drained, job->queue[it]);
+  }
+  sp_da_clear(job->queue);
+  sp_mutex_unlock(&job->mutex);
+
+  sp_da_for(drained, it) {
+    sp_str_t rel = sp_intern_get_or_insert_str(dbg->intern, drained[it]);
+    sp_da_push(index->paths, rel);
+    if (attached) {
+      dbg_index_pick_add(dbg, binaries, rel, (u32)sp_da_size(index->paths) - 1);
+    }
+  }
   sp_mem_end_scratch(marker);
 
-  sp_da_sort(dbg->paths, sp_str_sort_kernel_alphabetical);
-  sp_da_for(dbg->paths, it) {
-    pick_add(&dbg->pick, (pick_entry_t) {
-      .label = dbg->paths[it],
-      .data = dbg_pick_data(binaries ? DBG_PICK_BINARY : DBG_PICK_PATH, (u32)it),
-    });
+  if (done) {
+    dbg_scan_job_cleanup(job);
+    index->state = DBG_INDEX_READY;
+    if (attached) {
+      pick_refresh(&dbg->pick);
+    }
+  }
+}
+
+static void dbg_index_stop(dbg_t* dbg, bool binaries) {
+  dbg_index_t* index = dbg_index_get(dbg, binaries);
+  if (!index->job.running) return;
+  sp_atomic_s32_set(&index->job.cancel, 1);
+  dbg_scan_job_cleanup(&index->job);
+  index->state = DBG_INDEX_EMPTY;
+}
+
+// Kick off a build for the current root unless one is ready or in flight.
+static void dbg_index_ensure(dbg_t* dbg, bool binaries) {
+  dbg_index_t* index = dbg_index_get(dbg, binaries);
+  sp_str_t root = sp_str_strip_right(dbg->root, sp_str_lit("/"));
+
+  if (index->state != DBG_INDEX_EMPTY && sp_str_equal(index->root, root)) return;
+
+  dbg_index_stop(dbg, binaries);
+  sp_da_clear(index->paths);
+  index->root = sp_str_copy(dbg->mem, root);
+
+  dbg_scan_job_t* job = &index->job;
+  job->heap = sp_mem_heap_new();
+  job->mem = sp_mem_heap_as_allocator(job->heap);
+  job->queue = sp_da_new(job->mem, sp_str_t);
+  job->root = sp_str_copy(job->mem, root);
+  job->binaries = binaries;
+
+  c8 buf [SP_PATH_MAX] = sp_zero;
+  s64 len = sp_sys_canonicalize_path_s(root, buf, SP_PATH_MAX);
+  job->real_root = len > 0 ? sp_str_copy(job->mem, sp_str(buf, (u32)len)) : job->root;
+  sp_atomic_s32_set(&job->cancel, 0);
+  sp_atomic_s32_set(&job->done, 0);
+  job->joined = false;
+  job->running = true;
+  sp_thread_init(&job->thread, dbg_scan_thread, job);
+  index->state = DBG_INDEX_BUILDING;
+}
+
+void dbg_index_start(dbg_t* dbg) {
+  dbg_index_ensure(dbg, false);
+  dbg_index_ensure(dbg, true);
+}
+
+void dbg_scan_finish(dbg_t* dbg) {
+  sp_for(it, 2) {
+    bool binaries = it == 1;
+    dbg_index_t* index = dbg_index_get(dbg, binaries);
+    if (index->state != DBG_INDEX_BUILDING) continue;
+    dbg_scan_join(&index->job);
+    dbg_index_drain(dbg, binaries);
+  }
+  pick_refresh(&dbg->pick);
+}
+
+void dbg_scan(dbg_t* dbg, bool binaries) {
+  dbg_index_ensure(dbg, binaries);
+  dbg->pick_scan = binaries ? 1 : 0;
+
+  dbg_index_t* index = dbg_index_get(dbg, binaries);
+  sp_da_for(index->paths, it) {
+    dbg_index_pick_add(dbg, binaries, index->paths[it], (u32)it);
   }
 }
 
@@ -634,10 +810,10 @@ void dbg_apply(dbg_t* dbg, act_t action) {
           dbg_open_file(dbg, dbg_pick_index(entry->data));
         } break;
         case DBG_PICK_PATH: {
-          dbg_open_path(dbg, dbg->paths[dbg_pick_index(entry->data)]);
+          dbg_open_path(dbg, dbg->index[0].paths[dbg_pick_index(entry->data)]);
         } break;
         case DBG_PICK_BINARY: {
-          dbg_set_binary(dbg, dbg_full_path(dbg, dbg->mem, dbg->paths[dbg_pick_index(entry->data)]));
+          dbg_set_binary(dbg, dbg_full_path(dbg, dbg->mem, dbg->index[1].paths[dbg_pick_index(entry->data)]));
         } break;
         case DBG_PICK_PROJECT: {
           dbg_set_binary(dbg, dbg->projects[dbg_pick_index(entry->data)]);
@@ -646,12 +822,16 @@ void dbg_apply(dbg_t* dbg, act_t action) {
           dbg_watch_set_viz(dbg, dbg->viz_target, entry->label);
         } break;
       }
+      dbg->pick_scan = -1;
       pick_close(&dbg->pick);
     } break;
     case ACT_PICK_CANCEL: {
+      dbg->pick_scan = -1;
       pick_close(&dbg->pick);
     } break;
   }
+
+  pick_refresh(&dbg->pick);
 
   u32 num_bps = (u32)sp_da_size(dbg->breakpoints);
   if (dbg->bp_cursor >= num_bps) {
@@ -1317,6 +1497,9 @@ static void dbg_on_stop(dbg_t* dbg) {
 }
 
 void dbg_poll(dbg_t* dbg) {
+  dbg_index_drain(dbg, false);
+  dbg_index_drain(dbg, true);
+
   if (dbg->pending_run) {
     dbg->pending_run = false;
     dbg_launch(dbg);

@@ -59,6 +59,8 @@ void feed_keys(s32* utest_result, dbg_t* dbg, in_t* in, const c8* keys) {
     else if (dbg->edit.open) focus = IN_FOCUS_EDIT;
     act_t act = in_key(in, key, focus);
     dbg_apply(dbg, act);
+    // Scans stream in over frames; tests expect them settled per key.
+    dbg_scan_finish(dbg);
   }
 }
 
@@ -497,6 +499,8 @@ UTEST_F(dbg, reopen_has_no_duplicates) {
 typedef struct {
   const c8* path;
   const c8* content;
+  bool exec;
+  const c8* link;
 } fs_file_t;
 
 typedef struct {
@@ -524,10 +528,21 @@ void run_fs_test(s32* utest_result, fs_test_t t) {
 
   sp_carr_for(t.files, it) {
     if (!t.files[it].path) break;
+    sp_str_t path = sp_fs_join_path(fm.mem, root, sp_cstr_as_str(t.files[it].path));
+    if (t.files[it].link) {
+      ASSERT_EQ(SP_OK, sp_fs_create_sym_link(sp_cstr_as_str(t.files[it].link), path));
+      continue;
+    }
     sp_test_file_create_ex((sp_test_file_config_t) {
-      .path = sp_fs_join_path(fm.mem, root, sp_cstr_as_str(t.files[it].path)),
+      .path = path,
       .content = t.files[it].content ? sp_cstr_as_str(t.files[it].content) : sp_str_lit("stub\n"),
     });
+    if (t.files[it].exec) {
+      sp_sys_file_meta_t meta = sp_zero;
+      ASSERT_EQ(0, sp_sys_get_path_metadata_s(sp_sys_get_root(0), path, &meta));
+      meta.raw_attrs |= 0755;
+      ASSERT_EQ(0, sp_sys_chmod_s(sp_sys_get_root(0), path, &meta));
+    }
   }
   if (t.gitignore) {
     sp_test_file_create_ex((sp_test_file_config_t) {
@@ -699,10 +714,26 @@ UTEST_F(dbg, bin_lists_only_extensionless_elf) {
   run_fs_test(&ur, (fs_test_t) {
     .dir = "bin_lists",
     .files = {
-      { "tool", "\x7f" "ELF\x02\x01\x01" },
-      { "script", "#!/bin/sh\n" },
-      { "elfy.c", "\x7f" "ELF\x02\x01\x01" },
+      { "tool", "\x7f" "ELF\x02\x01\x01", .exec = true },
+      { "script", "#!/bin/sh\n", .exec = true },
+      { "elfy.c", "\x7f" "ELF\x02\x01\x01", .exec = true },
       { "main.c" },
+    },
+    .keys = "<space>fo",
+    .expect = {
+      .pick_open = true,
+      .labels = { "tool" },
+      .selected = "tool",
+    },
+  });
+}
+
+UTEST_F(dbg, bin_skips_elf_without_exec_bit) {
+  run_fs_test(&ur, (fs_test_t) {
+    .dir = "bin_noexec",
+    .files = {
+      { "tool", "\x7f" "ELF\x02\x01\x01", .exec = true },
+      { "core", "\x7f" "ELF\x02\x01\x01" },
     },
     .keys = "<space>fo",
     .expect = {
@@ -717,7 +748,7 @@ UTEST_F(dbg, bin_scan_ignores_gitignore) {
   run_fs_test(&ur, (fs_test_t) {
     .dir = "bin_gitignore",
     .files = {
-      { "build2/tool2", "\x7f" "ELF\x02\x01\x01" },
+      { "build2/tool2", "\x7f" "ELF\x02\x01\x01", .exec = true },
       { "main.c" },
     },
     .gitignore = "build2\n",
@@ -730,11 +761,60 @@ UTEST_F(dbg, bin_scan_ignores_gitignore) {
   });
 }
 
+UTEST_F(dbg, bin_follows_symlink_inside_root) {
+  run_fs_test(&ur, (fs_test_t) {
+    .dir = "bin_symlink",
+    .files = {
+      { "out/tool", "\x7f" "ELF\x02\x01\x01", .exec = true },
+      { "boot", .link = "out" },
+    },
+    .keys = "<space>fo",
+    .expect = {
+      .pick_open = true,
+      .labels = { "boot/tool", "out/tool" },
+      .selected = "out/tool",
+    },
+  });
+}
+
+UTEST_F(dbg, bin_symlink_cycle_terminates) {
+  run_fs_test(&ur, (fs_test_t) {
+    .dir = "bin_cycle",
+    .files = {
+      { "sub/tool", "\x7f" "ELF\x02\x01\x01", .exec = true },
+      { "sub/cycle", .link = "../sub" },
+      { "self", .link = "." },
+    },
+    .keys = "<space>fo",
+    .expect = {
+      .pick_open = true,
+      .labels = { "sub/tool" },
+      .selected = "sub/tool",
+    },
+  });
+}
+
+UTEST_F(dbg, bin_skips_symlink_outside_root) {
+  run_fs_test(&ur, (fs_test_t) {
+    .dir = "bin_external",
+    .files = {
+      { "tool", "\x7f" "ELF\x02\x01\x01", .exec = true },
+      { "sys", .link = "/usr/bin" },
+    },
+    .keys = "<space>fo",
+    .expect = {
+      .pick_open = true,
+      .labels = { "tool" },
+      .selected = "tool",
+    },
+  });
+}
+
 UTEST_F(dbg, bin_confirm_sets_session_binary) {
   run_fs_test(&ur, (fs_test_t) {
     .dir = "bin_confirm",
     .files = {
-      { "tool", "\x7f" "ELF\x02\x01\x01" },
+      { "tool", "\x7f" "ELF\x02\x01\x01", .exec = true },
       { "main.c" },
     },
     .keys = "<space>fo<cr>",
@@ -749,7 +829,7 @@ UTEST_F(dbg, bin_short_file_is_not_elf) {
   run_fs_test(&ur, (fs_test_t) {
     .dir = "bin_short",
     .files = {
-      { "stub2", "\x7f" "E" },
+      { "stub2", "\x7f" "E", .exec = true },
     },
     .keys = "<space>fo",
     .expect = {

@@ -72,6 +72,7 @@ void feed_keys(s32* utest_result, dbg_t* dbg, in_t* in, const c8* keys) {
     else if (dbg->edit.open) focus = IN_FOCUS_EDIT;
     act_t act = in_key(in, key, focus);
     dbg_apply(dbg, act);
+    dbg_scan_finish(dbg);
   }
 }
 
