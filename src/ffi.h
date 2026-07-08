@@ -5,10 +5,10 @@
 
 // Flat C surface over the debugger core for foreign frontends (bun:ffi).
 // Returned strings are NUL-terminated copies valid until the next call to
-// ffi_key, ffi_keys, or ffi_poll on the same handle (ffi_view_lines and
-// ffi_watch_view_lines do not invalidate them). Line numbers keep core
-// semantics: cursor/scroll are 0-based, breakpoint and current lines are
-// 1-based (0 = none).
+// ffi_key, ffi_keys, or ffi_poll on the same handle (ffi_view_lines,
+// ffi_watch_view_lines, and ffi_scrolloff do not invalidate them). Line
+// numbers keep core semantics: cursor/scroll are 0-based, breakpoint and
+// current lines are 1-based (0 = none).
 
 typedef struct ffi_t ffi_t;
 
@@ -20,6 +20,7 @@ bool      ffi_keys(ffi_t* ffi, const c8* script);
 void      ffi_poll(ffi_t* ffi);
 void      ffi_view_lines(ffi_t* ffi, u32 lines);
 void      ffi_watch_view_lines(ffi_t* ffi, u32 lines);
+void      ffi_scrolloff(ffi_t* ffi, u32 lines);
 
 u32       ffi_panel(ffi_t* ffi);
 u32       ffi_session_cursor(ffi_t* ffi);

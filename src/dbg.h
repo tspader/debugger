@@ -163,6 +163,7 @@ typedef struct {
   dbg_cursor_t cursor;
   u32 scroll;
   u32 view_lines;
+  u32 scrolloff;
   dbg_panel_t panel;
   u32 session_cursor;
   u32 bp_cursor;

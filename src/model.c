@@ -133,6 +133,7 @@ void dbg_init(dbg_t* dbg, sp_mem_t mem, sp_intern_t* intern) {
   sp_str_ht_init(mem, dbg->restored_vizs);
   dbg->watch_count = 64;
   dbg->watch_dirty = true;
+  dbg->scrolloff = 5;
   sp_str_ht_init(mem, dbg->previews);
   dbg->root = sp_fs_get_cwd(mem);
 
@@ -503,11 +504,20 @@ static u32 dbg_num_lines(dbg_t* dbg) {
 
 static void dbg_follow_cursor(dbg_t* dbg) {
   if (!dbg->view_lines) return;
-  if (dbg->cursor.line < dbg->scroll) {
-    dbg->scroll = dbg->cursor.line;
+  u32 num_lines = dbg_num_lines(dbg);
+  u32 max_scroll = num_lines > dbg->view_lines ? num_lines - dbg->view_lines : 0;
+  u32 off = dbg->scrolloff;
+  if (off * 2 >= dbg->view_lines) {
+    u32 half = dbg->view_lines / 2;
+    u32 target = dbg->cursor.line > half ? dbg->cursor.line - half : 0;
+    dbg->scroll = sp_min(target, max_scroll);
+    return;
   }
-  else if (dbg->cursor.line >= dbg->scroll + dbg->view_lines) {
-    dbg->scroll = dbg->cursor.line - dbg->view_lines + 1;
+  if (dbg->cursor.line < dbg->scroll + off) {
+    dbg->scroll = dbg->cursor.line > off ? dbg->cursor.line - off : 0;
+  }
+  else if (dbg->cursor.line + off >= dbg->scroll + dbg->view_lines) {
+    dbg->scroll = sp_min(dbg->cursor.line + off - dbg->view_lines + 1, max_scroll);
   }
 }
 

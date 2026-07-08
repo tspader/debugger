@@ -12,8 +12,10 @@ function arg(name: string): string | undefined {
 const root = arg("--root") ?? process.cwd()
 const script = arg("--script")
 const state = arg("--state") ?? ""
+const scrolloff = arg("--scrolloff")
 
 const dbg = new Dbg(root, state)
+if (scrolloff !== undefined) dbg.scrolloff(Number(scrolloff))
 
 const renderer = await createCliRenderer({
   targetFps: 30,

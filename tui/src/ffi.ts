@@ -56,6 +56,7 @@ const lib = dlopen(libPath(), {
   ffi_poll: { args: [FFIType.ptr], returns: FFIType.void },
   ffi_view_lines: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.void },
   ffi_watch_view_lines: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.void },
+  ffi_scrolloff: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.void },
   ffi_panel: { args: [FFIType.ptr], returns: FFIType.u32 },
   ffi_session_cursor: { args: [FFIType.ptr], returns: FFIType.u32 },
   ffi_num_files: { args: [FFIType.ptr], returns: FFIType.u32 },
@@ -185,6 +186,10 @@ export class Dbg {
 
   watchViewLines(lines: number) {
     lib.ffi_watch_view_lines(this.handle, lines)
+  }
+
+  scrolloff(lines: number) {
+    lib.ffi_scrolloff(this.handle, lines)
   }
 
   fileText(file: number): string {

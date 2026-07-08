@@ -43,6 +43,7 @@ typedef struct {
   const c8* keys;
   u32 repeat;
   u32 view_lines;
+  u32 scrolloff;
   s32 scrolls [DBG_TEST_MAX_SCROLLS];
   dbg_expect_t expect;
 } dbg_test_t;
@@ -69,6 +70,7 @@ void run_dbg_test(s32* utest_result, dbg_test_t t) {
   dbg_init(&dbg, tc.mem, tc.intern);
   dbg_demo(&dbg);
   dbg.view_lines = t.view_lines;
+  dbg.scrolloff = t.scrolloff;
 
   in_t in = sp_zero;
   in_init(&in);
@@ -195,6 +197,84 @@ UTEST_F(dbg, zero_view_lines_no_follow) {
   });
 }
 
+UTEST_F(dbg, scrolloff_keeps_margin_below) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "jjjjjjjjjjjjjjj",
+    .view_lines = 10,
+    .scrolloff = 2,
+    .expect = { .line = 15, .scroll = 8 },
+  });
+}
+
+UTEST_F(dbg, scrolloff_keeps_margin_above) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "jjjjjjjjjjjjjjjkkkkkkkkkk",
+    .view_lines = 10,
+    .scrolloff = 2,
+    .expect = { .line = 5, .scroll = 3 },
+  });
+}
+
+UTEST_F(dbg, scrolloff_clamps_at_top) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "jjjjjjjjjjjjjjjkkkkkkkkkkkkkk",
+    .view_lines = 10,
+    .scrolloff = 2,
+    .expect = { .line = 1 },
+  });
+}
+
+UTEST_F(dbg, scrolloff_clamps_at_bottom) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "G",
+    .view_lines = 10,
+    .scrolloff = 2,
+    .expect = { .line = 45, .scroll = 36 },
+  });
+}
+
+UTEST_F(dbg, scrolloff_maxed_centers) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "jjjjjjjjjjjjjjj",
+    .view_lines = 10,
+    .scrolloff = 5,
+    .expect = { .line = 15, .scroll = 10 },
+  });
+}
+
+UTEST_F(dbg, scrolloff_maxed_centers_moving_up) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "Gkkkkkkkkkkkkkkkkkkkk",
+    .view_lines = 10,
+    .scrolloff = 5,
+    .expect = { .line = 25, .scroll = 20 },
+  });
+}
+
+UTEST_F(dbg, scrolloff_maxed_clamps_at_top) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "jj",
+    .view_lines = 10,
+    .scrolloff = 5,
+    .expect = { .line = 2 },
+  });
+}
+
+UTEST_F(dbg, scrolloff_maxed_clamps_at_bottom) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "G",
+    .view_lines = 10,
+    .scrolloff = 5,
+    .expect = { .line = 45, .scroll = 36 },
+  });
+}
+
+UTEST_F(dbg, scrolloff_has_default) {
+  dbg_t dbg = sp_zero;
+  dbg_init(&dbg, tc.mem, tc.intern);
+  EXPECT_EQ(dbg.scrolloff, 5u);
+}
+
 UTEST_F(dbg, wheel_scrolls_view_not_cursor) {
   run_dbg_test(&ur, (dbg_test_t) {
     .view_lines = 10,
@@ -256,6 +336,7 @@ UTEST_F(dbg, cursor_move_snaps_scroll_back) {
   dbg_init(&dbg, tc.mem, tc.intern);
   dbg_demo(&dbg);
   dbg.view_lines = 10;
+  dbg.scrolloff = 0;
 
   dbg_apply(&dbg, (act_t) { .kind = ACT_SCROLL, .scroll = { .lines = 20 } });
   EXPECT_EQ(dbg.scroll, 20u);
@@ -971,6 +1052,8 @@ UTEST_F(dbg, lldb_run_stops_at_breakpoint_with_locals) {
   dbg_init(&dbg, tc.mem, tc.intern);
   dbg_demo(&dbg);
   dbg.binary = sp_str_lit(DBG_TEST_FIXTURE_BIN);
+  dbg.view_lines = 10;
+  dbg.scrolloff = 2;
 
   dbg_open_path(&dbg, sp_str_lit(DBG_TEST_FIXTURE_SRC));
   u32 file = dbg.active_file;
@@ -984,6 +1067,7 @@ UTEST_F(dbg, lldb_run_stops_at_breakpoint_with_locals) {
   EXPECT_EQ(dbg.current_file, file);
   EXPECT_EQ(dbg.current_line, (u32)DBG_FIXTURE_BP_LINE);
   EXPECT_EQ(dbg.cursor.line, (u32)DBG_FIXTURE_BP_LINE - 1);
+  EXPECT_EQ(dbg.scroll, 22u);
   EXPECT_EQ(dbg.breakpoints[0].hit_count, 1u);
 
   dbg_watch_t* x = find_watch(&dbg, "x");

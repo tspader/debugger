@@ -107,6 +107,10 @@ void ffi_watch_view_lines(ffi_t* ffi, u32 lines) {
   ffi->dbg.watch_view = lines;
 }
 
+void ffi_scrolloff(ffi_t* ffi, u32 lines) {
+  ffi->dbg.scrolloff = lines;
+}
+
 u32 ffi_panel(ffi_t* ffi) {
   return (u32)ffi->dbg.panel;
 }
