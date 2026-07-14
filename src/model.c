@@ -214,7 +214,7 @@ static void dbg_scan_load_gitignore(sp_mem_t mem, sp_glob_set_t* ignores, sp_str
   }
 }
 
-static bool dbg_is_elf(sp_str_t path) {
+static bool dbg_is_binary(sp_str_t path) {
   sp_io_file_reader_t reader = sp_zero;
   if (sp_io_file_reader_from_path(&reader, path)) return false;
 
@@ -224,7 +224,10 @@ static bool dbg_is_elf(sp_str_t path) {
   sp_io_file_reader_close(&reader);
 
   if (err || bytes_read != sizeof(magic)) return false;
-  return magic[0] == 0x7f && magic[1] == 'E' && magic[2] == 'L' && magic[3] == 'F';
+  if (magic[0] == 0x7f && magic[1] == 'E' && magic[2] == 'L' && magic[3] == 'F') return true;
+  if (magic[0] == 0xcf && magic[1] == 0xfa && magic[2] == 0xed && magic[3] == 0xfe) return true;
+  if (magic[0] == 0xca && magic[1] == 0xfe && magic[2] == 0xba && (magic[3] == 0xbe || magic[3] == 0xbf)) return true;
+  return false;
 }
 
 // One stat beats opening the file: only files with an exec bit get the
@@ -302,7 +305,7 @@ static s32 dbg_scan_thread(void* userdata) {
     if (job->binaries) {
       if (!sp_str_empty(sp_fs_get_ext(it.entry.name))) continue;
       if (!dbg_is_exec(it.entry.path)) continue;
-      if (!dbg_is_elf(it.entry.path)) continue;
+      if (!dbg_is_binary(it.entry.path)) continue;
     }
 
     sp_mutex_lock(&job->mutex);

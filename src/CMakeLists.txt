@@ -26,10 +26,10 @@ target_include_directories(dbg PRIVATE
 target_link_libraries(dbg PRIVATE
   SDL3::SDL3-static
   SDL3_ttf::SDL3_ttf-static
-  ${TREE_SITTER_LIB}
-  ${TREE_SITTER_C_LIB}
+  tree-sitter
+  tree-sitter-c
   ${LLDB_LIB}
-  ${YYJSON_LIB}
+  yyjson
   vmlib
   m
 )
@@ -58,10 +58,10 @@ target_include_directories(dbgffi PRIVATE
 )
 
 target_link_libraries(dbgffi PRIVATE
-  ${TREE_SITTER_LIB}
-  ${TREE_SITTER_C_LIB}
+  tree-sitter
+  tree-sitter-c
   ${LLDB_LIB}
-  ${YYJSON_LIB}
+  yyjson
   vmlib
   m
 )

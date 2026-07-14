@@ -9,6 +9,6 @@ target_include_directories(codegen PRIVATE
 )
 
 target_link_libraries(codegen PRIVATE
-  ${YYJSON_LIB}
+  yyjson
   m
 )

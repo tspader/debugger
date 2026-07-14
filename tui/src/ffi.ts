@@ -36,12 +36,12 @@ export const RunState = {
   Exited: 4,
 } as const
 
-const TRIPLES: Record<string, string> = { x64: "x86_64-linux-gnu", arm64: "aarch64-linux-gnu" }
-
 function libPath(): string {
   if (process.env.DBG_FFI_LIB) return process.env.DBG_FFI_LIB
-  const triple = TRIPLES[process.arch] ?? TRIPLES.x64
-  return join(import.meta.dir, "..", "..", ".build", "store", triple, "lib", "libdbgffi.so")
+  const arch = process.arch === "arm64" ? "aarch64" : "x86_64"
+  const triple = process.platform === "darwin" ? `${arch}-apple-darwin` : `${arch}-linux-gnu`
+  const ext = process.platform === "darwin" ? "dylib" : "so"
+  return join(import.meta.dir, "..", "..", ".build", "store", triple, "lib", `libdbgffi.${ext}`)
 }
 
 // FFIType.cstring decodes into a JS string eagerly at call return, so every

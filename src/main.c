@@ -14,9 +14,71 @@
 #include "script.h"
 #include "render_clay_sdl3.h"
 
-#define APP_FONT_UI_PATH      "/usr/share/fonts/noto/NotoSans-Regular.ttf"
-#define APP_FONT_CODE_PATH    "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf"
-#define APP_FONT_UI_BOLD_PATH "/usr/share/fonts/noto/NotoSans-Bold.ttf"
+typedef struct {
+  const c8* env;
+  const c8* candidates[8];
+} app_font_desc_t;
+
+static const app_font_desc_t app_font_descs[UI_NUM_FONTS] = {
+  [UI_FONT_UI] = {
+    .env = "DBG_FONT_UI",
+    .candidates = {
+      "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+      "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+      "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
+      "/usr/share/fonts/TTF/DejaVuSans.ttf",
+      "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+      "/System/Library/Fonts/Supplemental/Arial.ttf",
+      "/System/Library/Fonts/Helvetica.ttc",
+    },
+  },
+  [UI_FONT_CODE] = {
+    .env = "DBG_FONT_CODE",
+    .candidates = {
+      "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf",
+      "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf",
+      "/usr/share/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf",
+      "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+      "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+      "/System/Library/Fonts/Menlo.ttc",
+      "/System/Library/Fonts/Monaco.ttf",
+    },
+  },
+  [UI_FONT_UI_BOLD] = {
+    .env = "DBG_FONT_UI_BOLD",
+    .candidates = {
+      "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+      "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+      "/usr/share/fonts/google-noto/NotoSans-Bold.ttf",
+      "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+      "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+      "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+      "/System/Library/Fonts/Helvetica.ttc",
+    },
+  },
+};
+
+static TTF_Font* app_open_font(u32 id, f32 size) {
+  const app_font_desc_t* desc = &app_font_descs[id];
+
+  const c8* override = SDL_getenv(desc->env);
+  if (override) {
+    TTF_Font* font = TTF_OpenFont(override, size);
+    if (!font) {
+      sp_log_err("TTF_OpenFont({} = {}): {}", sp_fmt_cstr(desc->env), sp_fmt_cstr(override), sp_fmt_cstr(SDL_GetError()));
+    }
+    return font;
+  }
+
+  sp_carr_for(desc->candidates, it) {
+    if (!desc->candidates[it]) break;
+    TTF_Font* font = TTF_OpenFont(desc->candidates[it], size);
+    if (font) return font;
+  }
+
+  sp_log_err("no usable font found; set {} to a .ttf path", sp_fmt_cstr(desc->env));
+  return SP_NULL;
+}
 
 typedef struct {
   SDL_Window* window;
@@ -144,12 +206,11 @@ s32 run(s32 num_args, const c8** args) {
   }
 
   app->renderer.fonts = sp_alloc_n(mem, TTF_Font*, UI_NUM_FONTS);
-  app->renderer.fonts[UI_FONT_UI] = TTF_OpenFont(APP_FONT_UI_PATH, 13);
-  app->renderer.fonts[UI_FONT_CODE] = TTF_OpenFont(APP_FONT_CODE_PATH, 14);
-  app->renderer.fonts[UI_FONT_UI_BOLD] = TTF_OpenFont(APP_FONT_UI_BOLD_PATH, 12);
+  app->renderer.fonts[UI_FONT_UI] = app_open_font(UI_FONT_UI, 13);
+  app->renderer.fonts[UI_FONT_CODE] = app_open_font(UI_FONT_CODE, 14);
+  app->renderer.fonts[UI_FONT_UI_BOLD] = app_open_font(UI_FONT_UI_BOLD, 12);
   sp_for(it, UI_NUM_FONTS) {
     if (!app->renderer.fonts[it]) {
-      sp_log_err("TTF_OpenFont: {}", sp_fmt_cstr(SDL_GetError()));
       return 1;
     }
   }

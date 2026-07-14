@@ -20,7 +20,11 @@ endif()
 
 set(CMAKE_C_EXTENSIONS ON)
 
-set(WAMR_BUILD_PLATFORM "linux")
+if(TRIPLE MATCHES "darwin")
+  set(WAMR_BUILD_PLATFORM "darwin")
+else()
+  set(WAMR_BUILD_PLATFORM "linux")
+endif()
 set(WAMR_BUILD_INTERP 1)
 set(WAMR_BUILD_FAST_INTERP 1)
 set(WAMR_BUILD_AOT 0)

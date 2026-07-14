@@ -1,5 +1,10 @@
 ROOT        := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
-HOST_TRIPLE := $(shell uname -m)-linux-gnu
+HOST_ARCH   := $(subst arm64,aarch64,$(shell uname -m))
+ifeq ($(shell uname -s),Darwin)
+HOST_TRIPLE := $(HOST_ARCH)-apple-darwin
+else
+HOST_TRIPLE := $(HOST_ARCH)-linux-gnu
+endif
 TRIPLE      ?= $(HOST_TRIPLE)
 
 BUILD := $(ROOT)/.build

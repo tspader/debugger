@@ -1,4 +1,4 @@
-find_program(WASM_CC clang REQUIRED)
+find_program(WASM_CC clang REQUIRED HINTS /opt/homebrew/opt/llvm/bin /usr/local/opt/llvm/bin)
 
 set(VIZ_OUT ${STORE}/viz)
 set(VIZ_MODULES "")

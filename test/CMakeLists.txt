@@ -11,8 +11,8 @@ target_include_directories(test_hl PRIVATE
 )
 
 target_link_libraries(test_hl PRIVATE
-  ${TREE_SITTER_LIB}
-  ${TREE_SITTER_C_LIB}
+  tree-sitter
+  tree-sitter-c
   m
 )
 
@@ -55,7 +55,7 @@ target_include_directories(test_state PRIVATE
 )
 
 target_link_libraries(test_state PRIVATE
-  ${YYJSON_LIB}
+  yyjson
   m
 )
 
@@ -92,10 +92,10 @@ target_include_directories(test_dbg PRIVATE
 )
 
 target_link_libraries(test_dbg PRIVATE
-  ${TREE_SITTER_LIB}
-  ${TREE_SITTER_C_LIB}
+  tree-sitter
+  tree-sitter-c
   ${LLDB_LIB}
-  ${YYJSON_LIB}
+  yyjson
   vmlib
   m
 )
@@ -123,10 +123,10 @@ target_include_directories(test_project PRIVATE
 )
 
 target_link_libraries(test_project PRIVATE
-  ${TREE_SITTER_LIB}
-  ${TREE_SITTER_C_LIB}
+  tree-sitter
+  tree-sitter-c
   ${LLDB_LIB}
-  ${YYJSON_LIB}
+  yyjson
   vmlib
   m
 )
