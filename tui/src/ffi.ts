@@ -24,6 +24,7 @@ export const Panel = {
 export const EditTarget = {
   Args: 0,
   Watch: 1,
+  Search: 2,
 } as const
 
 // Mirrors dbg_run_state_t in src/dbg.h.
@@ -99,6 +100,7 @@ const lib = dlopen(libPath(), {
   ffi_edit_open: { args: [FFIType.ptr], returns: FFIType.bool },
   ffi_edit_target: { args: [FFIType.ptr], returns: FFIType.u32 },
   ffi_edit_text: { args: [FFIType.ptr], returns: FFIType.cstring },
+  ffi_search: { args: [FFIType.ptr], returns: FFIType.cstring },
   ffi_binary: { args: [FFIType.ptr], returns: FFIType.cstring },
   ffi_args: { args: [FFIType.ptr], returns: FFIType.cstring },
   ffi_current_file: { args: [FFIType.ptr], returns: FFIType.u32 },
@@ -149,6 +151,7 @@ export interface Snapshot {
     preview: string
   }
   edit: { open: boolean; target: number; text: string }
+  search: string
   binary: string
   args: string
   currentFile: number
@@ -286,6 +289,7 @@ export class Dbg {
         target: lib.ffi_edit_target(h),
         text: lib.ffi_edit_text(h).toString(),
       },
+      search: lib.ffi_search(h).toString(),
       binary: lib.ffi_binary(h).toString(),
       args: lib.ffi_args(h).toString(),
       currentFile: lib.ffi_current_file(h),

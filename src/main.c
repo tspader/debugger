@@ -58,8 +58,8 @@ static bool app_key_from_sdl(SDL_KeyboardEvent* event, in_key_t* key) {
 
   if (event->key >= 0x20 && event->key <= 0x7e) {
     u32 code = event->key;
-    if ((event->mod & SDL_KMOD_SHIFT) && code >= 'a' && code <= 'z') {
-      code = code - 'a' + 'A';
+    if (event->mod & SDL_KMOD_SHIFT) {
+      code = in_shifted(code);
     }
     key->code = code;
     return true;

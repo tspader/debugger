@@ -369,6 +369,106 @@ UTEST_F(dbg, gg_after_G_returns_to_top) {
   });
 }
 
+UTEST_F(dbg, search_jumps_to_first_match) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "/listen<cr>",
+    .expect = { .line = 8, .col = 20 },
+  });
+}
+
+UTEST_F(dbg, search_is_incremental) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "/listen",
+    .expect = { .line = 8, .col = 20 },
+  });
+}
+
+UTEST_F(dbg, search_escape_restores_cursor) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "jjll/listen<esc>",
+    .expect = { .line = 2, .col = 2 },
+  });
+}
+
+UTEST_F(dbg, search_no_match_keeps_cursor) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "jj/zzz<cr>",
+    .expect = { .line = 2 },
+  });
+}
+
+UTEST_F(dbg, search_next_advances) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "/listen<cr>;",
+    .expect = { .line = 10, .col = 18 },
+  });
+}
+
+UTEST_F(dbg, search_next_finds_second_match_on_line) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "/listen<cr>;;;",
+    .expect = { .line = 11, .col = 43 },
+  });
+}
+
+UTEST_F(dbg, search_prev_returns) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "/listen<cr>;,",
+    .expect = { .line = 8, .col = 20 },
+  });
+}
+
+UTEST_F(dbg, search_prev_steps_back_on_same_line) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "/listen<cr>;;;,",
+    .expect = { .line = 11, .col = 26 },
+  });
+}
+
+UTEST_F(dbg, search_forward_wraps) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "G/listen<cr>",
+    .expect = { .line = 8, .col = 20 },
+  });
+}
+
+UTEST_F(dbg, search_prev_wraps_backward) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "/listen<cr>gg,",
+    .expect = { .line = 39, .col = 22 },
+  });
+}
+
+UTEST_F(dbg, search_empty_confirm_repeats_last) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "/listen<cr>gg/<cr>",
+    .expect = { .line = 8, .col = 20 },
+  });
+}
+
+UTEST_F(dbg, search_next_without_query_is_harmless) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = ";,",
+    .expect = sp_zero,
+  });
+}
+
+UTEST_F(dbg, search_follows_cursor) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "/connect_refused<cr>",
+    .view_lines = 10,
+    .expect = { .line = 32, .col = 20, .scroll = 23 },
+  });
+}
+
+UTEST_F(dbg, search_escape_restores_scroll) {
+  run_dbg_test(&ur, (dbg_test_t) {
+    .keys = "/connect_refused<esc>",
+    .view_lines = 10,
+    .expect = sp_zero,
+  });
+}
+
 UTEST_F(dbg, panel_jk_does_not_move_source_cursor) {
   run_dbg_test(&ur, (dbg_test_t) {
     .keys = "<tab>jj",

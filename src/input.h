@@ -42,5 +42,6 @@ typedef struct {
 
 void  in_init(in_t* in);
 act_t in_key(in_t* in, in_key_t key, in_focus_t focus);
+u32   in_shifted(u32 code);
 
 #endif

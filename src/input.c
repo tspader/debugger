@@ -165,6 +165,15 @@ static act_t in_key_normal(in_t* in, in_key_t key) {
     case 'G': {
       act.kind = ACT_CURSOR_BOTTOM;
     } break;
+    case '/': {
+      act.kind = ACT_SEARCH;
+    } break;
+    case ';': {
+      act.kind = ACT_SEARCH_NEXT;
+    } break;
+    case ',': {
+      act.kind = ACT_SEARCH_PREV;
+    } break;
   }
   return act;
 }
@@ -186,6 +195,34 @@ static act_t in_key_edit(in_key_t key) {
     act.ch = (c8)key.code;
   }
   return act;
+}
+
+u32 in_shifted(u32 code) {
+  if (code >= 'a' && code <= 'z') return code - 'a' + 'A';
+  switch (code) {
+    case '`':  return '~';
+    case '1':  return '!';
+    case '2':  return '@';
+    case '3':  return '#';
+    case '4':  return '$';
+    case '5':  return '%';
+    case '6':  return '^';
+    case '7':  return '&';
+    case '8':  return '*';
+    case '9':  return '(';
+    case '0':  return ')';
+    case '-':  return '_';
+    case '=':  return '+';
+    case '[':  return '{';
+    case ']':  return '}';
+    case '\\': return '|';
+    case ';':  return ':';
+    case '\'': return '"';
+    case ',':  return '<';
+    case '.':  return '>';
+    case '/':  return '?';
+  }
+  return code;
 }
 
 act_t in_key(in_t* in, in_key_t key, in_focus_t focus) {

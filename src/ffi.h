@@ -74,6 +74,8 @@ bool      ffi_edit_open(ffi_t* ffi);
 u32       ffi_edit_target(ffi_t* ffi);
 const c8* ffi_edit_text(ffi_t* ffi);
 
+const c8* ffi_search(ffi_t* ffi);
+
 const c8* ffi_binary(ffi_t* ffi);
 const c8* ffi_args(ffi_t* ffi);
 u32       ffi_current_file(ffi_t* ffi);

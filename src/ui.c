@@ -47,6 +47,7 @@ static const struct {
   struct {
     Clay_Color selected;
   } pick;
+  Clay_Color search;
 } ui_theme = {
   .bg = {
     .app    = { 30, 30, 30, 255 },
@@ -82,6 +83,7 @@ static const struct {
   .pick = {
     .selected = { 0, 122, 204, 70 },
   },
+  .search = { 0, 122, 204, 80 },
 };
 
 static const Clay_Color ui_token_colors [HL_TOKEN_COUNT] = {
@@ -271,23 +273,88 @@ static void ui_cursor_block(sp_str_t ch) {
   }
 }
 
-static void ui_code_spans(hl_line_t* source_line, bool with_cursor, u32 cursor_col) {
+static sp_str_t ui_search_query(dbg_t* dbg) {
+  if (dbg->edit.open && dbg->edit.target == DBG_EDIT_SEARCH) {
+    return (sp_str_t) { .data = dbg->edit.text, .len = (u32)sp_da_size(dbg->edit.text) };
+  }
+  return dbg->search;
+}
+
+#define UI_LINE_MATCH_CAP 64
+
+typedef struct {
+  u32 starts [UI_LINE_MATCH_CAP];
+  u32 count;
+  u32 len;
+} ui_matches_t;
+
+static ui_matches_t ui_line_matches(sp_str_t text, sp_str_t query) {
+  ui_matches_t matches = sp_zero;
+  matches.len = query.len;
+  if (sp_str_empty(query)) return matches;
+
+  u32 from = 0;
+  while (from + query.len <= text.len && matches.count < UI_LINE_MATCH_CAP) {
+    s32 found = sp_str_find(sp_str_sub(text, (s32)from, (s32)(text.len - from)), query);
+    if (found == SP_STR_NO_MATCH) break;
+    matches.starts[matches.count++] = from + (u32)found;
+    from = from + (u32)found + query.len;
+  }
+  return matches;
+}
+
+static bool ui_match_at(ui_matches_t* matches, u32 col) {
+  sp_for(it, matches->count) {
+    if (col >= matches->starts[it] && col < matches->starts[it] + matches->len) return true;
+  }
+  return false;
+}
+
+static u32 ui_match_boundary(ui_matches_t* matches, u32 col, u32 end) {
+  u32 boundary = end;
+  sp_for(it, matches->count) {
+    u32 start = matches->starts[it];
+    u32 stop = start + matches->len;
+    if (start > col && start < boundary) boundary = start;
+    if (stop > col && stop < boundary) boundary = stop;
+  }
+  return boundary;
+}
+
+static void ui_code_spans(hl_line_t* source_line, sp_str_t query, bool with_cursor, u32 cursor_col) {
+  ui_matches_t matches = ui_line_matches(source_line->text, query);
+
   u32 col = 0;
   sp_da_for(source_line->spans, it) {
     hl_span_t* span = &source_line->spans[it];
     u32 end = col + span->text.len;
-    if (!with_cursor || cursor_col < col || cursor_col >= end) {
-      ui_code_text(span->text, ui_token_colors[span->token]);
-    }
-    else {
-      u32 cut = cursor_col - col;
-      if (cut) {
-        ui_code_text(sp_str_sub(span->text, 0, (s32)cut), ui_token_colors[span->token]);
+    u32 pos = col;
+    while (pos < end) {
+      if (with_cursor && pos == cursor_col) {
+        ui_cursor_block(sp_str_sub(span->text, (s32)(pos - col), 1));
+        pos++;
+        continue;
       }
-      ui_cursor_block(sp_str_sub(span->text, (s32)cut, 1));
-      if (cut + 1 < span->text.len) {
-        ui_code_text(sp_str_sub(span->text, (s32)cut + 1, (s32)(span->text.len - cut - 1)), ui_token_colors[span->token]);
+      u32 stop = ui_match_boundary(&matches, pos, end);
+      if (with_cursor && cursor_col > pos && cursor_col < stop) {
+        stop = cursor_col;
       }
+      sp_str_t text = sp_str_sub(span->text, (s32)(pos - col), (s32)(stop - pos));
+      if (ui_match_at(&matches, pos)) {
+        CLAY_AUTO_ID({
+          .layout = {
+            .sizing = { CLAY_SIZING_FIT(0), CLAY_SIZING_GROW(0) },
+            .childAlignment = { .y = CLAY_ALIGN_Y_CENTER },
+          },
+          .backgroundColor = ui_theme.search,
+        }) {
+          ui_code_text(text, ui_token_colors[span->token]);
+        }
+      }
+      else {
+        ui_code_text(text, ui_token_colors[span->token]);
+      }
+      pos = stop;
     }
     col = end;
   }
@@ -357,7 +424,7 @@ static void ui_source_line(dbg_t* dbg, hl_line_t* source_line, u32 line) {
       }
     }
 
-    ui_code_spans(source_line, cursor, dbg->cursor.col);
+    ui_code_spans(source_line, ui_search_query(dbg), cursor, dbg->cursor.col);
   }
 }
 
@@ -756,7 +823,7 @@ static void ui_pick_preview(dbg_t* dbg) {
             .childAlignment = { .y = CLAY_ALIGN_Y_CENTER },
           },
         }) {
-          ui_code_spans(&source->lines[it], false, 0);
+          ui_code_spans(&source->lines[it], sp_zero_s(sp_str_t), false, 0);
         }
       }
     }
@@ -858,6 +925,39 @@ static void ui_pick_modal(dbg_t* dbg) {
   }
 }
 
+static void ui_search_bar(dbg_t* dbg) {
+  if (!dbg->edit.open || dbg->edit.target != DBG_EDIT_SEARCH) return;
+
+  CLAY(CLAY_ID("SearchBar"), {
+    .layout = {
+      .sizing = { CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(UI_ROW_HEIGHT) },
+      .padding = { 10, 10, 0, 0 },
+      .childAlignment = { .y = CLAY_ALIGN_Y_CENTER },
+    },
+    .floating = {
+      .attachTo = CLAY_ATTACH_TO_ROOT,
+      .attachPoints = { CLAY_ATTACH_POINT_LEFT_BOTTOM, CLAY_ATTACH_POINT_LEFT_BOTTOM },
+      .zIndex = 10,
+    },
+    .backgroundColor = ui_theme.bg.panel,
+    .border = { .color = ui_theme.accent, .width = CLAY_BORDER_OUTSIDE(1) },
+  }) {
+    CLAY_TEXT(CLAY_STRING("/"), CLAY_TEXT_CONFIG({
+      .fontId = UI_FONT_CODE,
+      .fontSize = 14,
+      .textColor = ui_theme.accent,
+    }));
+    sp_str_t text = { .data = dbg->edit.text, .len = (u32)sp_da_size(dbg->edit.text) };
+    if (!sp_str_empty(text)) {
+      ui_code_text(text, ui_theme.fg.strong);
+    }
+    CLAY_AUTO_ID({
+      .layout = { .sizing = { CLAY_SIZING_FIXED(8), CLAY_SIZING_FIXED(16) } },
+      .backgroundColor = ui_theme.edit.cursor_bg,
+    });
+  }
+}
+
 static void ui_session(dbg_t* dbg) {
   CLAY(CLAY_ID("Session"), {
     .layout = {
@@ -929,6 +1029,7 @@ Clay_RenderCommandArray ui_build(dbg_t* dbg, sp_mem_t frame) {
     ui_editor(dbg);
     ui_sidebar(dbg);
     ui_pick_modal(dbg);
+    ui_search_bar(dbg);
   }
 
   return Clay_EndLayout();

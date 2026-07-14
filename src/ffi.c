@@ -343,6 +343,10 @@ const c8* ffi_edit_text(ffi_t* ffi) {
   return ffi_cstr(ffi, text);
 }
 
+const c8* ffi_search(ffi_t* ffi) {
+  return ffi_cstr(ffi, ffi->dbg.search);
+}
+
 const c8* ffi_binary(ffi_t* ffi) {
   return ffi_cstr(ffi, ffi->dbg.binary);
 }

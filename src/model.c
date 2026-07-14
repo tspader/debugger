@@ -545,6 +545,84 @@ static void dbg_watch_follow(dbg_t* dbg) {
   dbg_watch_window(dbg, first, view);
 }
 
+static bool dbg_search_forward(dbg_t* dbg, sp_str_t needle, dbg_cursor_t from, dbg_cursor_t* out) {
+  dbg_file_t* file = dbg_active_file(dbg);
+  if (!file || sp_str_empty(needle)) return false;
+  u32 num_lines = (u32)sp_da_size(file->hl.lines);
+  if (!num_lines) return false;
+
+  sp_for(it, num_lines + 1) {
+    u32 line = (from.line + it) % num_lines;
+    u32 start = it ? 0 : from.col;
+    sp_str_t text = file->hl.lines[line].text;
+    if (start >= text.len) continue;
+    s32 found = sp_str_find(sp_str_sub(text, (s32)start, (s32)(text.len - start)), needle);
+    if (found != SP_STR_NO_MATCH) {
+      *out = (dbg_cursor_t) { .line = line, .col = start + (u32)found };
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool dbg_search_line_last(sp_str_t text, sp_str_t needle, u32 limit, u32* out) {
+  bool found = false;
+  u32 from = 0;
+  while (from < limit && from + needle.len <= text.len) {
+    s32 it = sp_str_find(sp_str_sub(text, (s32)from, (s32)(text.len - from)), needle);
+    if (it == SP_STR_NO_MATCH) break;
+    u32 pos = from + (u32)it;
+    if (pos >= limit) break;
+    *out = pos;
+    found = true;
+    from = pos + 1;
+  }
+  return found;
+}
+
+static bool dbg_search_backward(dbg_t* dbg, sp_str_t needle, dbg_cursor_t from, dbg_cursor_t* out) {
+  dbg_file_t* file = dbg_active_file(dbg);
+  if (!file || sp_str_empty(needle)) return false;
+  u32 num_lines = (u32)sp_da_size(file->hl.lines);
+  if (!num_lines) return false;
+
+  sp_for(it, num_lines + 1) {
+    u32 line = (from.line + num_lines - (u32)it % num_lines) % num_lines;
+    sp_str_t text = file->hl.lines[line].text;
+    u32 limit = it ? text.len : from.col;
+    u32 col = 0;
+    if (dbg_search_line_last(text, needle, limit, &col)) {
+      *out = (dbg_cursor_t) { .line = line, .col = col };
+      return true;
+    }
+  }
+  return false;
+}
+
+static void dbg_search_jump(dbg_t* dbg, dbg_cursor_t match) {
+  dbg->cursor = match;
+  dbg_follow_cursor(dbg);
+}
+
+static void dbg_search_restore(dbg_t* dbg) {
+  dbg->cursor = dbg->search_origin;
+  dbg->scroll = dbg->search_scroll;
+}
+
+static void dbg_search_update(dbg_t* dbg) {
+  sp_str_t query = {
+    .data = dbg->edit.text,
+    .len = (u32)sp_da_size(dbg->edit.text),
+  };
+  dbg_cursor_t match = sp_zero;
+  if (!sp_str_empty(query) && dbg_search_forward(dbg, query, dbg->search_origin, &match)) {
+    dbg_search_jump(dbg, match);
+  }
+  else {
+    dbg_search_restore(dbg);
+  }
+}
+
 static void dbg_edit_open(dbg_t* dbg, dbg_edit_target_t target, sp_str_t text) {
   dbg->edit.open = true;
   dbg->edit.target = target;
@@ -713,6 +791,25 @@ void dbg_apply(dbg_t* dbg, act_t action) {
     case ACT_FILE_CLOSE: {
       dbg_close_file(dbg, dbg->active_file);
     } break;
+    case ACT_SEARCH: {
+      if (!dbg_active_file(dbg)) break;
+      dbg->search_origin = dbg->cursor;
+      dbg->search_scroll = dbg->scroll;
+      dbg_edit_open(dbg, DBG_EDIT_SEARCH, sp_zero_s(sp_str_t));
+    } break;
+    case ACT_SEARCH_NEXT: {
+      dbg_cursor_t from = { .line = dbg->cursor.line, .col = dbg->cursor.col + 1 };
+      dbg_cursor_t match = sp_zero;
+      if (dbg_search_forward(dbg, dbg->search, from, &match)) {
+        dbg_search_jump(dbg, match);
+      }
+    } break;
+    case ACT_SEARCH_PREV: {
+      dbg_cursor_t match = sp_zero;
+      if (dbg_search_backward(dbg, dbg->search, dbg->cursor, &match)) {
+        dbg_search_jump(dbg, match);
+      }
+    } break;
     case ACT_ARGS_EDIT: {
       dbg_edit_open(dbg, DBG_EDIT_ARGS, dbg->args);
     } break;
@@ -744,11 +841,17 @@ void dbg_apply(dbg_t* dbg, act_t action) {
     case ACT_EDIT_TEXT: {
       if (!dbg->edit.open) break;
       sp_da_push(dbg->edit.text, action.ch);
+      if (dbg->edit.target == DBG_EDIT_SEARCH) {
+        dbg_search_update(dbg);
+      }
     } break;
     case ACT_EDIT_BACKSPACE: {
       if (!dbg->edit.open) break;
       if (!sp_da_empty(dbg->edit.text)) {
         sp_da_pop(dbg->edit.text);
+      }
+      if (dbg->edit.target == DBG_EDIT_SEARCH) {
+        dbg_search_update(dbg);
       }
     } break;
     case ACT_EDIT_CONFIRM: {
@@ -772,10 +875,24 @@ void dbg_apply(dbg_t* dbg, act_t action) {
             }
           }
         } break;
+        case DBG_EDIT_SEARCH: {
+          if (!sp_str_empty(text)) {
+            dbg->search = sp_str_copy(dbg->mem, text);
+          }
+          else {
+            dbg_cursor_t match = sp_zero;
+            if (dbg_search_forward(dbg, dbg->search, dbg->search_origin, &match)) {
+              dbg_search_jump(dbg, match);
+            }
+          }
+        } break;
       }
       dbg->edit.open = false;
     } break;
     case ACT_EDIT_CANCEL: {
+      if (dbg->edit.open && dbg->edit.target == DBG_EDIT_SEARCH) {
+        dbg_search_restore(dbg);
+      }
       dbg->edit.open = false;
     } break;
     case ACT_PICK_FILES: {

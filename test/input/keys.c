@@ -53,6 +53,11 @@ void run_in_test(s32* utest_result, in_test_t t) {
       case ACT_PICK_BINARIES: {
         focus = IN_FOCUS_PICK;
       } break;
+      case ACT_SEARCH:
+      case ACT_ARGS_EDIT:
+      case ACT_WATCH_EDIT: {
+        focus = IN_FOCUS_EDIT;
+      } break;
       case ACT_PICK_CONFIRM:
       case ACT_PICK_CANCEL:
       case ACT_EDIT_CONFIRM:
@@ -92,6 +97,52 @@ UTEST_F(in, debug_keys) {
       { .kind = ACT_NEXT },
       { .kind = ACT_CONTINUE },
       { .kind = ACT_WATCH_EDIT },
+    },
+  });
+}
+
+void run_shift_test(s32* utest_result, const c8* from, const c8* to) {
+  u32 len = sp_cstr_len(from);
+  ASSERT_EQ(len, sp_cstr_len(to));
+  sp_for(it, len) {
+    EXPECT_EQ_MSG((u32)to[it], in_shifted((u32)from[it]), from);
+  }
+}
+
+UTEST_F(in, shift_maps_letters) {
+  run_shift_test(&ur, "abmz", "ABMZ");
+}
+
+UTEST_F(in, shift_maps_us_punctuation) {
+  run_shift_test(&ur, "`1234567890-=[]\\;',./", "~!@#$%^&*()_+{}|:\"<>?");
+}
+
+UTEST_F(in, shift_leaves_shifted_and_unmapped) {
+  run_shift_test(&ur, "A_+? ", "A_+? ");
+}
+
+UTEST_F(in, search_keys) {
+  run_in_test(&ur, (in_test_t) {
+    .keys = "/ab<cr>;,",
+    .expect = {
+      { .kind = ACT_SEARCH },
+      { .kind = ACT_EDIT_TEXT, .ch = 'a' },
+      { .kind = ACT_EDIT_TEXT, .ch = 'b' },
+      { .kind = ACT_EDIT_CONFIRM },
+      { .kind = ACT_SEARCH_NEXT },
+      { .kind = ACT_SEARCH_PREV },
+    },
+  });
+}
+
+UTEST_F(in, search_escape_cancels) {
+  run_in_test(&ur, (in_test_t) {
+    .keys = "/x<esc>j",
+    .expect = {
+      { .kind = ACT_SEARCH },
+      { .kind = ACT_EDIT_TEXT, .ch = 'x' },
+      { .kind = ACT_EDIT_CANCEL },
+      { .kind = ACT_CURSOR_MOVE, .dy = 1 },
     },
   });
 }

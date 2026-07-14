@@ -134,6 +134,7 @@ typedef enum {
 typedef enum {
   DBG_EDIT_ARGS,
   DBG_EDIT_WATCH,
+  DBG_EDIT_SEARCH,
 } dbg_edit_target_t;
 
 typedef struct {
@@ -185,6 +186,9 @@ typedef struct {
   sp_str_t loaded_binary;
   sp_str_t args;
   dbg_edit_t edit;
+  sp_str_t search;
+  dbg_cursor_t search_origin;
+  u32 search_scroll;
   viz_t* viz;
   sp_da(sp_str_t) exprs;
   sp_da(dbg_top_t) tops;

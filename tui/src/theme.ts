@@ -51,3 +51,5 @@ export const syntaxStyle = SyntaxStyle.fromStyles({
   constant: { fg: RGBA.fromHex("#4fc1ff") },
   label: { fg: RGBA.fromHex("#4fc1ff") },
 })
+
+export const searchStyle = { bg: RGBA.fromInts(99, 160, 136, 80) }

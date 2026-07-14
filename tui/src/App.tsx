@@ -2,10 +2,17 @@ import { createEffect, createMemo, For, onCleanup, onMount, Show } from "solid-j
 import { createStore, reconcile } from "solid-js/store"
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
 import { TextAttributes } from "@opentui/core"
-import type { BoxRenderable, LineNumberRenderable, ScrollBoxRenderable, KeyEvent } from "@opentui/core"
+import type {
+  BoxRenderable,
+  CodeRenderable,
+  LineNumberRenderable,
+  ScrollBoxRenderable,
+  KeyEvent,
+  TextBuffer,
+} from "@opentui/core"
 import { Dbg, EditTarget, Panel, RunState, type Snapshot } from "./ffi"
 import { translateKey } from "./keys"
-import { theme, syntaxStyle } from "./theme"
+import { theme, syntaxStyle, searchStyle } from "./theme"
 
 export interface AppProps {
   dbg: Dbg
@@ -153,6 +160,18 @@ function Welcome(props: { state: Snapshot }) {
   )
 }
 
+const SEARCH_HIGHLIGHT_CAP = 1000
+const SEARCH_HIGHLIGHT_REF = 1
+const SYNTAX_MAX_BYTES = 128 * 1024
+
+const codeBuffer = (code: CodeRenderable) => (code as unknown as { textBuffer: TextBuffer }).textBuffer
+
+const searchStyleId = (buffer: TextBuffer) => {
+  const style = buffer.getSyntaxStyle()
+  if (!style) return null
+  return style.resolveStyleId("search") ?? style.registerStyle("search", searchStyle)
+}
+
 function Source(props: {
   state: Snapshot
   text: string
@@ -160,8 +179,53 @@ function Source(props: {
 }) {
   let scroll: ScrollBoxRenderable | undefined
   let gutter: LineNumberRenderable | undefined
+  let code: CodeRenderable | undefined
 
   onCleanup(() => props.scrollRef(undefined))
+
+  const searchQuery = () => {
+    const edit = props.state.edit
+    if (edit.open && edit.target === EditTarget.Search) return edit.text
+    return props.state.search
+  }
+
+  const applySearchHighlights = () => {
+    if (!code) return
+    const buffer = codeBuffer(code)
+    const query = searchQuery()
+    buffer.removeHighlightsByRef(SEARCH_HIGHLIGHT_REF)
+    const styleId = searchStyleId(buffer)
+    if (query && styleId !== null) {
+      let count = 0
+      const lines = props.text.split("\n")
+      for (let lineIdx = 0; lineIdx < lines.length && count < SEARCH_HIGHLIGHT_CAP; lineIdx++) {
+        let at = lines[lineIdx].indexOf(query)
+        while (at >= 0 && count < SEARCH_HIGHLIGHT_CAP) {
+          buffer.addHighlight(lineIdx, {
+            start: at,
+            end: at + query.length,
+            styleId,
+            priority: 100,
+            hlRef: SEARCH_HIGHLIGHT_REF,
+          })
+          count++
+          at = lines[lineIdx].indexOf(query, at + query.length)
+        }
+      }
+    }
+    code.requestRender()
+  }
+
+  createEffect(() => {
+    searchQuery()
+    props.text
+    applySearchHighlights()
+  })
+
+  const reapplyAfterPipeline = () => {
+    code?.highlightingDone?.then(() => applySearchHighlights())
+    return undefined
+  }
 
   createEffect(() => {
     props.text // re-assert on content swap even when the scroll value is unchanged
@@ -213,12 +277,14 @@ function Source(props: {
     >
       <line_number ref={gutter} fg={theme.fg.muted} bg={theme.bg.app} minWidth={5} paddingRight={1}>
         <code
+          ref={(r: CodeRenderable) => (code = r)}
           content={props.text}
-          filetype="c"
+          filetype={props.text.length <= SYNTAX_MAX_BYTES ? "c" : ""}
           syntaxStyle={syntaxStyle}
           fg={theme.fg.code}
           wrapMode="none"
           selectable={false}
+          onHighlight={reapplyAfterPipeline}
         />
       </line_number>
     </scrollbox>
@@ -444,6 +510,7 @@ function Breakpoints(props: { state: Snapshot }) {
 
 function StatusBar(props: { state: Snapshot; display: (path: string) => string }) {
   const path = () => (props.state.binary ? props.display(props.state.binary) : "")
+  const searching = () => props.state.edit.open && props.state.edit.target === EditTarget.Search
   const split = () => {
     const parts = path().split("/")
     return { parent: parts.slice(0, -1).join("/"), leaf: parts.at(-1) ?? "" }
@@ -475,6 +542,14 @@ function StatusBar(props: { state: Snapshot; display: (path: string) => string }
           {"  "}
           <span style={{ fg: theme.fg.muted }}>{split().parent ? `${split().parent}/` : ""}</span>
           <span style={{ fg: theme.fg.primary }}>{split().leaf}</span>
+        </text>
+      </Show>
+      <Show when={searching()}>
+        <text>
+          {"  "}
+          <span style={{ fg: theme.accent }}>/</span>
+          <span style={{ fg: theme.fg.strong }}>{props.state.edit.text}</span>
+          <span style={{ fg: theme.fg.strong }}>█</span>
         </text>
       </Show>
       <box flexGrow={1} />
